@@ -86,6 +86,11 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 @media(max-width:800px){.grid{grid-template-columns:1fr;gap:0}.shell{padding:0 12px;margin-top:12px}.hero img{height:100px}.hero{padding:16px}.panel{padding:15px}.section-head{flex-wrap:wrap}.section-head h2{font-size:20px}#stage{min-height:210px}}
 @media(max-width:450px){.tools svg{display:none}.tools button{font-size:11px}.fields{grid-template-columns:1fr}.mini-pill{font-size:10px}}
 
+.uncertain{border:2px solid #ff5364!important;box-shadow:0 0 0 2px #ff536420}
+#review{margin:0 0 14px;padding:13px 15px;color:#ffd9dc;background:#381d26;border:1px solid #ed5062;border-radius:12px;font-size:12px}
+#reviewList{white-space:pre-line;line-height:1.65;overflow-wrap:anywhere;margin-top:5px}
+#review.approved{background:#123037;color:#91e6d7;border-color:#3e998d}
+#review.approved strong,#confirmFields[hidden]{display:none}#confirmFields{margin-top:10px;width:100%}
 </style>
 <main>
 <div class="section-head"><div><h2>🧮 REKAP MODIF</h2><p>Tekan <b>Ctrl + V</b> untuk langsung menempel dan memindai screenshot resi.</p></div></div>
@@ -105,7 +110,7 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <label class=full>Detail modifikasi<textarea rows=4 id=items placeholder="Daftar modifikasi dan harga"></textarea></label></div>
 <div class="row money"><label>Harga local ($NR)<input id=price inputmode=numeric placeholder="0"></label><div class=tabs><button id=local class=active>Local</button><button id=imp>Import +50%</button></div></div>
 <div class="row total"><span>Total pembayaran</span><b id=total>$NR 0</b></div>
-<button class=primary id=preview>Kirim Discord</button></section></div>
+<div id=review role=status hidden><strong>Perlu diperiksa sebelum dikirim</strong><div id=reviewList></div><button id=confirmFields type=button>Saya sudah mencocokkan data dengan resi</button></div><button class=primary id=preview>Kirim Discord</button></section></div>
 <footer>Periksa laporan di Pratinjau Discord, lalu tekan Kirim Discord untuk mengirim bersama screenshot asli.</footer></main>
 <dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><div id=proof class=shots></div><p id=sendNotice role=status></p><div class=row style="flex-wrap:wrap"><button id=copy>Salin teks laporan</button><button class=primary id=sendRecap>💬 Kirim Discord</button></div></dialog>
 </template>
@@ -507,9 +512,9 @@ function renderRoundFix(){
  box.replaceChildren()
  const field=$('plate')
  Array.from(field.value).forEach((ch,i)=>{
-  if(!/[0Oo]/.test(ch))return
+  if(!pairs[ch.toUpperCase()])return
   const b=document.createElement('button')
-  const replacement=ch==='0'?'O':'0'
+  const replacement=pairs[ch.toUpperCase()]
   b.type='button';b.textContent='Karakter '+(i+1)+': '+ch+' → '+replacement
   b.onclick=()=>{
    if(busy||sending)return
@@ -568,7 +573,7 @@ async function readColumns(page){
   if(/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(plate)&&plate.length>=2&&plate.length<=12)plateReads.push(plate)
  }
  const data=readReceipt(page.text)
- data.plate=consensus(plateReads)
+ data.plate=votePlate(plateReads)
  data.customer=consensus(nameReads)
  if(!data.customer){
   const retry=[]
@@ -582,7 +587,7 @@ async function readColumns(page){
    const v=(await read(cut(x,w,size,1))).toUpperCase().replace(/\s+/g,' ')
    if(/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(v)&&v.length>=2&&v.length<=12)retry.push(v)
   }
-  data.plate=consensus(retry)
+  data.plate=votePlate([...plateReads,...retry])||votePlate(retry)
   plateReads.push(...retry)
  }
  const originalPlate=data.plate
@@ -626,7 +631,15 @@ function draw(){
  for(let x=190;x<710;){let w=3+(x*x%11);ctx.fillRect(x,800,w,65);x+=w+5}
 }
 function calc(f=factor){factor=f;$('local').classList.toggle('active',f===1);$('imp').classList.toggle('active',f>1);$('total').textContent='$NR '+fmt(Math.round(num($('price').value)*f))}
-$('price').oninput=()=>{$('price').value=$('price').value.replace(/o/gi,'0');calc()};$('price').onblur=()=>{$('price').value=fmt(num($('price').value))};$('local').onclick=()=>calc(1);$('imp').onclick=()=>calc(1.5)
+$('price').onfocus=()=>{if(validAmount($('price').value))$('price').value=String(num($('price').value))}
+$('price').oninput=()=>{
+ const field=$('price'),v=field.value.trim()
+ priceRejected=!!v&&!validAmount(v)
+ field.value=priceRejected?'':v.replace(/\D/g,'')
+ calc()
+}
+$('price').onblur=()=>{if(validAmount($('price').value))$('price').value=fmt(num($('price').value));audit()}
+$('local').onclick=()=>calc(1);$('imp').onclick=()=>calc(1.5)
 const labels={
  mechanic:'(?:nama )?(?:mekanik|mechanic|teknisi)',
  customer:'(?:nama )?(?:customer|custumer|cust|pelanggan|pemilik(?: kendaraan)?|pembeli|warga|client|owner|pemesan|customer name)|customer name|bill to',
@@ -641,7 +654,7 @@ const performance=/\b(engine|transmission|brakes?|turbo|suspension|armor|mesin|r
 const cosmetic=/\b(spoiler|bumper|wheels?|exhaust|velg|pelek|cat|warna|livery|body kit|paint|respray|hood|neon|kaca|knalpot|skirt|xenon|roof|horn|grille|fender|tint|rims?|ban|decal|bodykit)\b/i
 const money=/(?:\$\s*(?:NR)?|NR|RP\.?|IDR)\s*([0-9][0-9.,]*)|(?:^|\s)(\d{1,3}(?:[.,]\d{3})+|\d{4,})\s*$/i
 function fixCurrency(s){
- return s.replace(/(\$\s*(?:NR\s*)?|\b(?:NR|RP\.?|IDR)\s+)([0-9oO][0-9oO.,]*)(?![A-Za-z0-9])/gi,(_,prefix,value)=>prefix+value.replace(/o/gi,'0'))
+ return s.replace(/(\$\s*(?:NR\s*)?|\b(?:NR|RP\.?|IDR)\s+)([0-9oOiIsSbB][0-9oOiIsSbB.,]*)(?![A-Za-z0-9])/gi,(_,prefix,value)=>prefix+numericOCR(value))
 }
 function readReceipt(t){
  t=t.split('\n').map(line=>/^(?:customer|nama customer|pelanggan|pemilik|plate|plat|nopol)\b/i.test(line.trim())?line:fixCurrency(line)).join('\n')
@@ -655,9 +668,7 @@ function readReceipt(t){
    if(!v&&lines[i+1]&&!matchLabel(lines[i+1]))v=lines[++i]
    if(key==='plate'||key==='car')continue
    if(key==='price'){
-    v=v.replace(/\b[0-9oO][0-9oO.,]*\b/g,x=>x.replace(/o/gi,'0'))
-    let a=v.match(/\d{1,3}(?:[ . ,]\d{3})+|\d+/)
-    if(a)data.price=fmt(num(a[0]))
+    data.price=readAmount(v)
    }else if(v&&!/^(isi manual|nama customer|nomor plat|model kendaraan|jenis layanan)$/i.test(v)){
     data[key]=v
    }
@@ -675,6 +686,87 @@ function readReceipt(t){
  if(!data.kind)data.kind=[performance.test(data.items)?'Performance':'',cosmetic.test(data.items)?'Cosmetic':''].filter(Boolean).join(' + ')
  return data
 }
+// Only prices have a digits-only alphabet. Keep letters in names and plates.
+const pairs={'0':'O',O:'0','1':'I',I:'1','5':'S',S:'5','8':'B',B:'8'}
+function numericOCR(v){return v.replace(/[OISB]/gi,c=>pairs[c.toUpperCase()])}
+function validAmount(s){
+ return /^(?:\d+|\d{1,3}([., ])\d{3}(?:\1\d{3})*)$/.test(s)&&Number.isSafeInteger(Math.round(num(s)*1.5))
+}
+function readAmount(s){
+ const token=s.trim().replace(/^(?:\$\s*(?:NR)?|NR|RP\.?|IDR)\s*/i,'').trim()
+ const value=numericOCR(token)
+ return validAmount(value)?fmt(num(value)):''
+}
+function votePlate(values){
+ const good=values.filter(Boolean).map(v=>v.toUpperCase())
+ const direct=consensus(good)
+ if(direct)return direct
+ if(good.length<3||!good.every(v=>numericOCR(v)===numericOCR(good[0])))return ''
+ const chars=Array.from(good[0],(_,i)=>consensus(good.map(v=>v[i])))
+ return chars.every(Boolean)?chars.join(''):''
+}
+let verified='',reviewNotes=[],previewKey='',priceRejected=false
+const auditFields=['customer','plate','price','items']
+const fingerprint=()=>JSON.stringify([factor,...auditFields.map(k=>$(k).value),$('mechanic').value,$('rank').value,$('kind').value])
+function audit(){
+ const issues=new Set(),bad=new Set(),stop=[]
+ function flag(field,msg,hard=false){bad.add(field);issues.add(msg);if(hard)stop.push(msg)}
+ const current=$('plate').value.trim().toUpperCase()
+ const price=$('price').value.trim()
+ if(!$('customer').value.trim())flag('customer','Isi nama customer sesuai resi.',true)
+ if(!/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(current)||current.length<2||current.length>12)flag('plate','Isi plat kendaraan sesuai resi.',true)
+ if(!validAmount(price)||priceRejected)flag('price','Masukkan harga dalam angka. Gunakan 0 jika gratis.',true)
+ if(conflict)flag('items','Hapus atau ganti gambar yang gagal dipindai.',true)
+ if(photos.length){
+  const ambiguous=[...new Set(Array.from(current).filter(c=>pairs[c]).map(c=>/[0-9]/.test(c)?c+'/'+pairs[c]:pairs[c]+'/'+c))]
+  if(ambiguous.length)flag('plate','Cek karakter plat '+ambiguous.join(', ')+'.')
+  for(const key of ['customer','plate']){
+   const title=key==='plate'?'Plat':'Nama customer'
+   const source=key==='plate'?'plates':'names'
+   const labels=photos.map(p=>p.page?.data[key]?.trim()||'')
+   const distinct=new Set(labels.filter(Boolean).map(v=>v.toUpperCase()))
+   if(distinct.size>1)flag(key,title+' berbeda. '+labels.map((v,i)=>v?'Gambar '+(i+1)+' = '+v:'').filter(Boolean).join(' · ')+'. Pastikan semua gambar dari resi yang sama.')
+   else if(photos.length>1&&labels.some(v=>!v))flag(key,title+' tidak terlihat di semua gambar. Periksa urutan resi.')
+   if(photos.some(p=>new Set((p.page?.[source]||[]).filter(Boolean)).size>1))flag(key,title+' terbaca berbeda saat dipindai ulang.')
+   if($(key).value.trim()&&!labels.some(v=>v===$(key).value.trim()))flag(key,'Periksa perubahan '+title.toLowerCase()+'.')
+  }
+  const totals=photos.flatMap(p=>p.page?.amounts||[]).filter(v=>v!=='')
+  if(new Set(totals).size>1)flag('price','Bacaan total berbeda: '+[...new Set(totals)].join(' / ')+'. Cek total akhir.')
+  if(photos.some(p=>p.page?.correctedPrice))flag('price','Ada huruf yang dikoreksi menjadi angka pada harga.')
+  if(validAmount(price)&&(!totals.length||num(price)!==num(totals.at(-1))))flag('price','Cocokkan harga manual dengan total resi.')
+  if(photos.length>1&&!photos.at(-1)?.page?.data.price)flag('price','Total tidak terlihat pada gambar terakhir.')
+  const rows=$('items').value.split('\n').map(v=>v.trim()).filter(Boolean)
+  const costs=rows.map(row=>rowKey(row).split('|')[1])
+  if(!costs.length||costs.some(v=>v===''))flag('items','Periksa item atau harga yang tidak terbaca.')
+  else if(validAmount(price)&&costs.reduce((a,b)=>a+Number(b),0)!==num(price)){
+   flag('price','Jumlah harga item berbeda dari total resi.');bad.add('items')
+  }
+  for(const note of reviewNotes)flag('items',note)
+ }
+ const accepted=verified===fingerprint()&&!stop.length
+ const pending=issues.size>0&&!accepted
+ for(const k of auditFields){
+  $(k).classList.toggle('uncertain',pending&&bad.has(k))
+  $(k).setAttribute('aria-invalid',String(pending&&bad.has(k)))
+ }
+ $('review').hidden=!issues.size
+ $('review').classList.toggle('approved',accepted)
+ $('reviewList').textContent=accepted?'✓ Data sudah dikonfirmasi.':Array.from(issues).join('\n')
+ $('confirmFields').hidden=accepted||!!stop.length
+ $('preview').disabled=busy||pending
+ return !pending
+}
+$('confirmFields').onclick=()=>{if(busy||sending)return;verified=fingerprint();audit()}
+function recheck(){verified='';if(!busy)audit()}
+for(const id of [...auditFields,'mechanic','rank','kind'])$(id).addEventListener('input',recheck)
+for(const id of ['local','imp','roundFix','apply','forget'])$(id).addEventListener('click',recheck)
+async function sameImage(a,b){
+ if(a===b)return true
+ if(a.size!==b.size||!a.arrayBuffer||!b.arrayBuffer)return false
+ const x=new Uint8Array(await a.arrayBuffer()),y=new Uint8Array(await b.arrayBuffer())
+ return x.length===y.length&&x.every((v,i)=>v===y[i])
+}
+
 const profile=['mechanic','rank']
 function saved(k){try{return localStorage.getItem('narasi-rekap-modif:'+k)||''}catch{return ''}}
 for(const k of profile){
@@ -784,7 +876,7 @@ function removePictures(index=0,all=false){
  $('photoAlert').textContent=''
  paintGallery()
  if(photos.length){scan(photos[0].file);return}
- lastMain=null;conflict=false;$('roundFix').replaceChildren();$('mergeInfo').textContent=''
+ lastMain=null;conflict=false;verified='';reviewNotes=[];priceRejected=false;$('review').hidden=true;$('preview').disabled=false;for(const k of auditFields)$(k).classList.remove('uncertain');$('roundFix').replaceChildren();$('mergeInfo').textContent=''
  original=null;$('customerNote').textContent='';$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
  display(readReceipt(''))
  {draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
@@ -839,13 +931,17 @@ function combine(){
   for(const key of ['customer','plate']){
    if(!d[key])continue
    if(data[key]&&data[key].toUpperCase()!==d[key].toUpperCase()){
-    errors.push((key==='plate'?'Plat':'Nama customer')+' gambar '+(i+1)+' berbeda. Periksa atau hapus gambar tersebut.')
+    continue
    }else data[key] ||= d[key]
   }
   data.mechanic ||= d.mechanic
   if(d.price!=='')data.price=d.price
   const rows=d.items.split('\n').map(v=>v.trim()).filter(Boolean)
+  const before=lines.length
   const overlap=appendNew(lines,rows)
+  if(overlap&&overlap===rows.length)notes.push('Gambar '+(i+1)+' tidak menambah item baru.')
+  if(overlap&&rows.slice(0,overlap).some((v,j)=>rowKey(lines[before-overlap+j]||'')!==rowKey(v)))notes.push('Periksa harga pada baris yang bertumpang tindih.')
+  if(before&&rows.length&&!overlap)notes.push('Tidak ada baris yang sama di awal gambar '+(i+1)+'. Cek urutan dan duplikasi.')
   counts.push('Gambar '+(i+1)+': +'+(rows.length-overlap))
   skip+=overlap
   if(!rows.length&&!d.price&&photos.length>1)notes.push('Cek gambar '+(i+1)+', item tidak terbaca.')
@@ -867,13 +963,13 @@ function combine(){
  lastMain=photos[0]
  display(data);calc(keep)
  previous=Object.fromEntries(Object.keys(data).map(k=>[k,$(k).value]))
- conflict=errors.length>0
+ reviewNotes=notes.slice();conflict=errors.length>0
  const primary=photos.find(p=>p.page?.data.customer||p.page?.data.plate)?.page
  const pv=$('plateView')
  pv.hidden=!primary?.crop
  if(primary?.crop){pv.width=primary.crop.width;pv.height=primary.crop.height;pv.getContext('2d').drawImage(primary.crop,0,0)}
  identityNotes(data,primary?.names||[],primary?.plates||[])
- if(/[O0]/i.test(data.plate))$('plateNote').textContent='Periksa angka 0 dan huruf O pada gambar asli.'
+
  $('raw').value=photos.length===1&&primary?primary.raw:['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')
  $('details').hidden=false
  const prices=lines.map(l=>rowKey(l).split('|')[1])
@@ -911,8 +1007,12 @@ async function readPage(file){
  await worker.setParameters({tessedit_pageseg_mode:'6'})
  const first=(await worker.recognize(c,{}, {text:true,blocks:true})).data
  let page
+ const priceScans=[first.text]
  try{page=await readColumns(first)}catch{}
- if(!page){
+ if(page){
+  await worker.setParameters({tessedit_pageseg_mode:'6'})
+  priceScans.push((await worker.recognize(contrast())).data.text)
+ }else{
   platePreview(first)
   const scans=[first.text];await worker.setParameters({tessedit_pageseg_mode:'6'});const enhanced=(await worker.recognize(itemImage())).data.text
   try{
@@ -921,6 +1021,7 @@ async function readPage(file){
    if($('plateView').hidden)platePreview(second)
    scans.push(second.text)
   }catch{worker=null}
+  priceScans.push(enhanced,...scans.slice(1))
   page=parseScans(scans)
   const rawRows=receiptRows(first.text.split('\n').map(text=>({text})))
   const cleanRows=receiptRows(enhanced.split('\n').map(text=>({text})))
@@ -928,6 +1029,10 @@ async function readPage(file){
   if(!page.data.price&&/total/i.test(enhanced))page.data.price=readReceipt(enhanced).price
   if(mods.length&&mods.length>=page.data.items.split('\n').filter(Boolean).length)page.data.items=mods.join('\n')
  }
+ page.amounts=priceScans.map(t=>readReceipt(t).price).filter(Boolean)
+ const agreedPrice=consensus(page.amounts)
+ if(agreedPrice)page.data.price=agreedPrice
+ page.correctedPrice=priceScans.some(t=>t.split('\n').some(row=>fixCurrency(row)!==row||/^\s*(?:total|jumlah|harga local)\s*[:=-]?\s*(?:\$\s*(?:NR)?)?\s*[0-9.,]*[oisb]/i.test(row)))
  const pv=$('plateView')
  if(!pv.hidden){
   page.crop=document.createElement('canvas');page.crop.width=pv.width;page.crop.height=pv.height
@@ -937,7 +1042,7 @@ async function readPage(file){
 }
 async function scan(file){
  if(busy||sending)return
- busy=true;sentText=null;original=null
+ busy=true;sentText=null;original=null;verified='';priceRejected=false
  $('stage').classList.add('busy')
  const controls=root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea')
  for(const e of controls)e.disabled=true
@@ -950,6 +1055,13 @@ async function scan(file){
   }
   for(let i=0;i<photos.length;i++){
    const p=photos[i]
+   let duplicate=false
+   for(const prev of photos.slice(0,i))if(await sameImage(prev.file,p.file)){duplicate=true;break}
+   if(duplicate){
+    URL.revokeObjectURL(p.url);photos.splice(i--,1)
+    $('photoAlert').textContent='Gambar yang sama sudah ada dan tidak ditambahkan lagi.'
+    continue
+   }
    if(p.page)continue
    put('Memindai gambar '+(i+1)+' dari '+photos.length+'…')
    try{p.page=await readPage(p.file)}catch{worker=null;p.page=null}
@@ -967,7 +1079,7 @@ async function scan(file){
  finally{
   busy=false;$('stage').classList.remove('busy')
   for(const e of controls)e.disabled=false
-  paintGallery()
+  paintGallery();audit()
  }
 }
 $('sample').onclick=()=>scan();$('stage').onclick=$('upload').onclick=()=>$('file').click()
@@ -1021,7 +1133,7 @@ function prepareSend(){
 }
 $('modal').addEventListener('cancel',e=>{if(sending)e.preventDefault()})
 sendButton.onclick=async()=>{
- if(sending||sendButton.disabled||!original||busy)return
+ if(sending||sendButton.disabled||!original||busy||!audit()||previewKey!==fingerprint())return
  sending=true
  sendButton.disabled=true
  $('closeBtn').disabled=true
@@ -1039,6 +1151,8 @@ sendButton.onclick=async()=>{
 }
 
 $('preview').onclick=()=>{
+ if(!audit())return
+ previewKey=fingerprint()
  const value=id=>$(id).value.trim().replace(/\s+/g,' ')||'-'
  const base=num($('price').value),imported=factor>1,fee=imported?Math.round(base*.5):0
  const amount=n=>'$NR '+n.toLocaleString('en-US')

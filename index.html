@@ -87,10 +87,6 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 @media(max-width:450px){.tools svg{display:none}.tools button{font-size:11px}.fields{grid-template-columns:1fr}.mini-pill{font-size:10px}}
 
 .uncertain{border:2px solid #ff5364!important;box-shadow:0 0 0 2px #ff536420}
-#review{margin:0 0 14px;padding:13px 15px;color:#ffd9dc;background:#381d26;border:1px solid #ed5062;border-radius:12px;font-size:12px}
-#reviewList{white-space:pre-line;line-height:1.65;overflow-wrap:anywhere;margin-top:5px}
-#review.approved{background:#123037;color:#91e6d7;border-color:#3e998d}
-#review.approved strong,#confirmFields[hidden]{display:none}#confirmFields{margin-top:10px;width:100%}
 </style>
 <main>
 <div class="section-head"><div><h2>🧮 REKAP MODIF</h2><p>Tekan <b>Ctrl + V</b> untuk langsung menempel dan memindai screenshot resi.</p></div></div>
@@ -110,7 +106,7 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <label class=full>Detail modifikasi<textarea rows=4 id=items placeholder="Daftar modifikasi dan harga"></textarea></label></div>
 <div class="row money"><label>Harga local ($NR)<input id=price inputmode=numeric placeholder="0"></label><div class=tabs><button id=local class=active>Local</button><button id=imp>Import +50%</button></div></div>
 <div class="row total"><span>Total pembayaran</span><b id=total>$NR 0</b></div>
-<div id=review role=status hidden><strong>Perlu diperiksa sebelum dikirim</strong><div id=reviewList></div><button id=confirmFields type=button>Saya sudah mencocokkan data dengan resi</button></div><button class=primary id=preview>Kirim Discord</button></section></div>
+<button class=primary id=preview>Kirim Discord</button></section></div>
 <footer>Periksa laporan di Pratinjau Discord, lalu tekan Kirim Discord untuk mengirim bersama screenshot asli.</footer></main>
 <dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><div id=proof class=shots></div><p id=sendNotice role=status></p><div class=row style="flex-wrap:wrap"><button id=copy>Salin teks laporan</button><button class=primary id=sendRecap>💬 Kirim Discord</button></div></dialog>
 </template>
@@ -722,7 +718,7 @@ function votePlate(values){
  const chars=Array.from(good[0],(_,i)=>consensus(good.map(v=>v[i])))
  return chars.every(Boolean)?chars.join(''):''
 }
-let verified='',previewKey='',priceRejected=false
+let previewKey='',priceRejected=false
 const auditFields=['customer','plate','price','items']
 const fingerprint=()=>JSON.stringify([factor,...auditFields.map(k=>$(k).value),$('mechanic').value,$('rank').value,$('kind').value])
 function audit(){
@@ -760,21 +756,15 @@ function audit(){
   }
 
  }
- const accepted=verified===fingerprint()&&!stop.length
- const pending=issues.size>0&&!accepted
  for(const k of auditFields){
-  $(k).classList.toggle('uncertain',pending&&bad.has(k))
-  $(k).setAttribute('aria-invalid',String(pending&&bad.has(k)))
+  $(k).classList.toggle('uncertain',bad.has(k))
+  $(k).setAttribute('aria-invalid',String(bad.has(k)))
  }
- $('review').hidden=!issues.size
- $('review').classList.toggle('approved',accepted)
- $('reviewList').textContent=accepted?'✓ Data sudah dikonfirmasi.':Array.from(issues).join('\n')
- $('confirmFields').hidden=accepted||!!stop.length
- $('preview').disabled=busy||pending
- return !pending
+ $('preview').disabled=busy||stop.length>0
+ $('preview').title=stop.join(' ')
+ return stop.length===0
 }
-$('confirmFields').onclick=()=>{if(busy||sending)return;verified=fingerprint();audit()}
-function recheck(){verified='';if(!busy)audit()}
+function recheck(){if(!busy)audit()}
 for(const id of [...auditFields,'mechanic','rank','kind'])$(id).addEventListener('input',recheck)
 for(const id of ['local','imp','roundFix','apply','forget'])$(id).addEventListener('click',recheck)
 async function sameImage(a,b){
@@ -893,7 +883,7 @@ function removePictures(index=0,all=false){
  $('photoAlert').textContent=''
  paintGallery()
  if(photos.length){if(index===0)scan(photos[0].file);return}
- conflict=false;verified='';priceRejected=false;$('review').hidden=true;$('preview').disabled=false;for(const k of auditFields)$(k).classList.remove('uncertain');$('roundFix').replaceChildren();$('mergeInfo').textContent=''
+ conflict=false;priceRejected=false;$('preview').disabled=false;for(const k of auditFields)$(k).classList.remove('uncertain');$('roundFix').replaceChildren();$('mergeInfo').textContent=''
  original=null;$('customerNote').textContent='';$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
  display(readReceipt(''))
  {draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
@@ -989,9 +979,8 @@ async function scan(file){
  const primaryChanged=!file||original!==file
  busy=true;sentText=null
  if(primaryChanged){
-  original=null;verified='';priceRejected=false;conflict=false
+  original=null;priceRejected=false;conflict=false
   $('details').hidden=true;$('plateView').hidden=true
-  $('review').hidden=true
   if(file)display(readReceipt(''))
  }
  $('stage').classList.add('busy')

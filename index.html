@@ -550,11 +550,18 @@ async function readColumns(page){
  const x=Math.round(start-4*unit),y=Math.round((row.bbox.y0+row.bbox.y1)/2-11.5*unit)
  const w=Math.round(112*unit),h=Math.round(23*unit)
  if(x<0||w<25||y<0||x+w>c.width||y+h>c.height)return false
- const left=Math.max(0,Math.round(x-190*unit)),width=x-left-Math.round(2*unit)
+ // Anchor the name to its actual header and value, independent of plate-column width.
+ const customerHeader=heading?.words.find(w=>/^(customer|pelanggan)$/i.test(w.text))
+ const starts=row.words.filter(w=>w.bbox.x0<x-4*unit&&/[A-Z0-9]/i.test(w.text)).map(w=>w.bbox.x0)
+ if(customerHeader)starts.push(customerHeader.bbox.x0)
+ const fallback=Math.max(0,Math.round(x-190*unit))
+ const left=starts.length?Math.max(0,Math.round(Math.min(...starts)-5*unit)):fallback
+ const width=x-left-Math.round(2*unit)
  if(width<80*unit)return false
  const crop=$('plateView')
- crop.width=x+w-left;crop.height=h
- crop.getContext('2d').drawImage(c,left,y,crop.width,h,0,0,crop.width,h)
+ const viewStart=Math.max(0,Math.min(left,Math.round(start-270*unit)))
+ crop.width=x+w-viewStart;crop.height=h
+ crop.getContext('2d').drawImage(c,viewStart,y,crop.width,h,0,0,crop.width,h)
  crop.hidden=false
  function cut(left,width,scale,contrast=1.5){
   const out=document.createElement('canvas');out.width=Math.round(width*scale/unit);out.height=23*scale
@@ -590,6 +597,16 @@ async function readColumns(page){
   data.plate=votePlate([...plateReads,...retry])||votePlate(retry)
   plateReads.push(...retry)
  }
+ // Compare the separate crop with the whole row before accepting either edge.
+ const headerName=cleanName(row.words.filter(w=>w.bbox.x0>=left&&w.bbox.x1<x).map(w=>w.text).join(' '))
+ const compact=v=>v.toUpperCase().replace(/\s+/g,'')
+ const short=compact(data.customer),full=compact(headerName)
+ if(short&&full.length>short.length&&full.includes(short)){
+  nameReads.push(headerName)
+  data.customer=headerName
+ }
+ const edgeRisk=!!(full&&short&&(full[0]!==short[0]||full.at(-1)!==short.at(-1)||full.includes('#')!==short.includes('#')||full.length>short.length+1)
+  ||/[…]|\.\.\./.test(data.customer))
  const originalPlate=data.plate
  data.plate=checkRoundGlyphs(data.plate,cutOriginal(x,w))
  function cutOriginal(left,width){
@@ -598,13 +615,13 @@ async function readColumns(page){
   out.getContext('2d').drawImage(c,left,y,width,h,0,0,width,h)
   return out
  }
- if(originalPlate!==data.plate)plateReads.push(data.plate)
+ const correctedFrom=originalPlate!==data.plate?originalPlate:''
  const mods=receiptRows(rows.slice(rows.indexOf(row)+1))
  if(mods.length){
   data.items=mods.join('\n')
   data.kind=[performance.test(data.items)?'Performance':'',cosmetic.test(data.items)?'Cosmetic':''].filter(Boolean).join(' + ')
  }
- return {data,names:nameReads,plates:plateReads,raw:['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')}
+ return {data,names:nameReads,plates:plateReads,correctedFrom,edgeRisk,raw:['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')}
 }
 function receiptRows(rows){
  const mods=[]
@@ -719,7 +736,10 @@ function audit(){
  if(conflict)flag('items','Hapus atau ganti gambar pertama yang gagal dipindai.',true)
  if(photos.length){
   const ambiguous=[...new Set(Array.from(current).filter(c=>pairs[c]).map(c=>/[0-9]/.test(c)?c+'/'+pairs[c]:pairs[c]+'/'+c))]
-  if(ambiguous.length)flag('plate','Cek karakter plat '+ambiguous.join(', ')+'.')
+  if(photos[0].page?.edgeRisk)flag('customer','Periksa awal dan akhir nama, termasuk awalan dan tag #. Cocokkan dengan gambar pertama.')
+  const correction=photos[0].page?.correctedFrom
+  if(correction&&current===photos[0].page.data.plate)flag('plate','Koreksi otomatis: '+correction+' → '+current+'. Cocokkan dengan resi lalu konfirmasi.')
+  else if(ambiguous.length)flag('plate','Cek karakter plat '+ambiguous.join(', ')+'.')
   for(const key of ['customer','plate']){
    const title=key==='plate'?'Plat':'Nama customer'
    const source=key==='plate'?'plates':'names'
@@ -981,6 +1001,7 @@ async function scan(file){
   if(!file){
    const page=await readPage()
    display(page.data);identityNotes(page.data,page.names,page.plates)
+   if(page.correctedFrom)$('plateNote').textContent='Koreksi otomatis: '+page.correctedFrom+' → '+page.data.plate+'.'
    $('raw').value=page.raw;$('details').hidden=false
   }
   for(let i=0;i<photos.length;i++){
@@ -997,6 +1018,7 @@ async function scan(file){
    const page=await readPage(p.file)
    p.page=page;original=p.file;conflict=false
    display(page.data);identityNotes(page.data,page.names,page.plates)
+   if(page.correctedFrom)$('plateNote').textContent='Koreksi otomatis: '+page.correctedFrom+' → '+page.data.plate+'.'
    $('raw').value=page.raw;$('details').hidden=false
    if(!page.data.price)put('Total tidak terlihat di gambar pertama. Isi harga secara manual.')
   }

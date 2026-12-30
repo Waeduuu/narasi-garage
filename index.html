@@ -71,6 +71,7 @@ button:hover{filter:brightness(1.14)}button:disabled{opacity:.55;cursor:wait}
 #preview,#imp.active{background:linear-gradient(110deg,#bd202e,#ff3847);color:white}
 #preview,#sample{width:100%}#preview{padding:14px;font-size:14px}
 #sample,#apply{margin-top:12px}#forget,#closeBtn{padding:7px 10px;white-space:nowrap;font-size:11px}
+#clearPics[hidden]{display:none}.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.shots img{display:block;width:100%;height:106px;object-fit:contain;background:#090f13;border-radius:8px}.shots button,#clearPics{font-size:11px;padding:6px 9px}.shots button{width:100%;margin-top:5px}#photoAlert{color:#ffca78;font-size:12px}
 #stage{display:grid;place-items:center;background:#090f13;border:1px dashed #42737e;border-radius:13px;padding:21px;cursor:pointer;min-height:310px}
 #stage:hover,#stage.busy{border-color:var(--cyan);box-shadow:inset 0 0 30px #55c6d21a}
 canvas{width:min(100%,320px);max-height:350px;object-fit:contain}
@@ -90,9 +91,12 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <div class="section-head"><div><h2>🧮 REKAP MODIF</h2><p>Tekan <b>Ctrl + V</b> untuk langsung menempel dan memindai screenshot resi.</p></div></div>
 <div class=grid><section class=panel><h3>📸 Screenshot Modifikasi</h3>
 <div id=stage role=button tabindex=0 aria-label="Pilih screenshot"><canvas id=pic width=900 height=920></canvas></div>
-<input type=file id=file accept="image/png,image/jpeg,image/webp" hidden>
+<input type=file id=file multiple accept="image/png,image/jpeg,image/webp" hidden>
 <div class="row tools"><button id=upload><svg viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/></svg>Upload Gambar</button><button id=paste class=primary><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1" fill="var(--cyan)"/><path d="M9 12h6m-6 4h6"/></svg>Paste Screenshot</button></div>
-<small>PNG, JPG, WebP · Seret gambar atau tekan <b>Ctrl + V</b>.</small><button id=sample>Gunakan contoh</button>
+<small>PNG, JPG, WebP · Maks. 8 MB per gambar. Tekan <b>Ctrl + V</b> berulang kali.</small>
+<div class=row style="margin-top:12px"><strong id=count>0 / 3 gambar</strong><button type=button id=clearPics hidden>Hapus semua</button></div>
+<small>Gambar pertama untuk scan resi. Gambar 2 dan 3 sebagai bukti tambahan.</small>
+<div id=gallery class=shots></div><div id=photoAlert role=status></div><button id=sample>Gunakan contoh</button>
 <div id=status role=status>Resi contoh siap dipindai.</div><details id=details hidden><summary>Periksa atau koreksi teks OCR</summary><textarea id=raw rows=9 aria-label="Teks OCR"></textarea><button id=apply>Isi ulang dari teks</button></details>
 </section><section class=panel><h3>👤 Data Pekerja &amp; Pelanggan</h3><div class=fields id=fields>
 <label>Nama mekanik<input id=mechanic placeholder="Isi sekali"></label><label>Jabatan<select id=rank><option value="">Pilih jabatan</option><option>MEKANIK</option><option>SENIOR</option><option>HRD</option><option>SUPERVISOR</option><option>MANAGER</option><option>BOSS</option><option>CEO</option></select></label>
@@ -103,7 +107,7 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <div class="row total"><span>Total pembayaran</span><b id=total>$NR 0</b></div>
 <button class=primary id=preview>Kirim Discord</button></section></div>
 <footer>Periksa laporan di Pratinjau Discord, lalu tekan Kirim Discord untuk mengirim bersama screenshot asli.</footer></main>
-<dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><img id=proof hidden alt="Screenshot resi yang akan dikirim" style="width:100%;max-height:190px;object-fit:contain"><p id=sendNotice role=status></p><div class=row style="flex-wrap:wrap"><button id=copy>Salin teks laporan</button><button class=primary id=sendRecap>💬 Kirim Discord</button></div></dialog>
+<dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><div id=proof class=shots></div><p id=sendNotice role=status></p><div class=row style="flex-wrap:wrap"><button id=copy>Salin teks laporan</button><button class=primary id=sendRecap>💬 Kirim Discord</button></div></dialog>
 </template>
 <section hidden class="section" id="section-calculator"><div class="section-head"><div><h2>🧮 Calculator Modifikasi</h2><p>Harga dan pengiraan asal Narasi Garage</p></div><span class="mini-pill">LOCAL / IMPORT +50%</span></div>
 <div class="panel"><h3>Data Pekerja & Pelanggan</h3><div class="fields"><div class="field"><label>Nama Mekanik</label><input id="modMechanic" placeholder="Nama mekanik"></div><div class="field"><label>Senior / Petinggi</label><input id="modSenior" placeholder="Nama senior"></div><div class="field"><label>Nama Customer</label><input id="modCustomer" placeholder="Nama customer"></div><div class="field"><label>Plat Kendaraan</label><input id="modPlate" placeholder="Plat kendaraan"></div><div class="field"><label>Jenis Layanan</label><input id="modService" readonly placeholder="Terisi otomatis"></div></div></div>
@@ -504,10 +508,10 @@ async function readColumns(page){
  if(!data.customer&&token)data.customer=header.slice(0,header.lastIndexOf(token.text)).trim()
  const mods=[]
  for(const l of rows.slice(rows.indexOf(row)+1)){
-  const line=l.text.replace(/^[^a-z0-9]+/i,'').trim()
+  const line=fixCurrency(l.text).replace(/^[^a-z0-9]+/i,'').trim()
   if(/^total\b/i.test(line))break
   if(/^stock\b/i.test(line)){mods.push('Stock $0');continue}
-  const item=line.match(/^(.+?)\s*\$\s*([0-9.,]+)/)
+  const item=line.match(/^(.+?)\s*\$\s*(?:NR\s*)?([0-9.,]+)/i)
   if(item)mods.push(item[1].trim().replace(/([a-z])lv[l1](?=$)/i,'$1 Lv 1').replace(/([a-z])lv(\d+)/i,'$1 Lv $2')+' $'+fmt(num(item[2])))
  }
  if(mods.length){
@@ -535,7 +539,7 @@ function draw(){
  for(let x=190;x<710;){let w=3+(x*x%11);ctx.fillRect(x,800,w,65);x+=w+5}
 }
 function calc(f=factor){factor=f;$('local').classList.toggle('active',f===1);$('imp').classList.toggle('active',f>1);$('total').textContent='$NR '+fmt(Math.round(num($('price').value)*f))}
-$('price').oninput=()=>calc();$('price').onblur=()=>{$('price').value=fmt(num($('price').value))};$('local').onclick=()=>calc(1);$('imp').onclick=()=>calc(1.5)
+$('price').oninput=()=>{$('price').value=$('price').value.replace(/o/gi,'0');calc()};$('price').onblur=()=>{$('price').value=fmt(num($('price').value))};$('local').onclick=()=>calc(1);$('imp').onclick=()=>calc(1.5)
 const labels={
  mechanic:'(?:nama )?(?:mekanik|mechanic|teknisi)',
  customer:'(?:nama )?(?:customer|custumer|cust|pelanggan|pemilik(?: kendaraan)?|pembeli|warga|client|owner|pemesan|customer name)|customer name|bill to',
@@ -549,7 +553,11 @@ const matchLabel=s=>tag.find(([,re])=>re.test(s))
 const performance=/\b(engine|transmission|brakes?|turbo|suspension|armor|mesin|rem|transmisi|suspensi|nitro|nos|ecu|tuning)\b/i
 const cosmetic=/\b(spoiler|bumper|wheels?|exhaust|velg|pelek|cat|warna|livery|body kit|paint|respray|hood|neon|kaca|knalpot|skirt|xenon|roof|horn|grille|fender|tint|rims?|ban|decal|bodykit)\b/i
 const money=/(?:\$\s*(?:NR)?|NR|RP\.?|IDR)\s*([0-9][0-9.,]*)|(?:^|\s)(\d{1,3}(?:[.,]\d{3})+|\d{4,})\s*$/i
+function fixCurrency(s){
+ return s.replace(/(\$\s*(?:NR\s*)?|\b(?:NR|RP\.?|IDR)\s+)([0-9oO][0-9oO.,]*)(?![A-Za-z0-9])/gi,(_,prefix,value)=>prefix+value.replace(/o/gi,'0'))
+}
 function readReceipt(t){
+ t=fixCurrency(t)
  const data={mechanic:'',rank:'',customer:'',plate:'',kind:'',items:'',price:''},items=[]
  const lines=t.replace(/：/g,':').split(/\n|\s+\|\s+(?=[a-z ]+[:=])/i).map(s=>s.replace(/^[^a-z0-9$]+/i,'').replace(/\s+/g,' ').trim()).filter(Boolean)
  for(let i=0;i<lines.length;i++){
@@ -560,8 +568,9 @@ function readReceipt(t){
    if(!v&&lines[i+1]&&!matchLabel(lines[i+1]))v=lines[++i]
    if(key==='plate'||key==='car')continue
    if(key==='price'){
+    v=v.replace(/\b[0-9oO][0-9oO.,]*\b/g,x=>x.replace(/o/gi,'0'))
     let a=v.match(/\d{1,3}(?:[ . ,]\d{3})+|\d+/)
-    if(a&&num(a[0]))data.price=fmt(num(a[0]))
+    if(a)data.price=fmt(num(a[0]))
    }else if(v&&!/^(isi manual|nama customer|nomor plat|model kendaraan|jenis layanan)$/i.test(v)){
     data[key]=v
    }
@@ -658,20 +667,64 @@ function contrast(){
  }
  g.putImageData(p,0,0);return x
 }
-let pending=null,original=null,sentText=null,sending=false
+let original=null,sentText=null,sending=false
+const photos=[]
+function paintGallery(){
+ $('gallery').replaceChildren()
+ $('proof').replaceChildren()
+ $('count').textContent=photos.length+' / 3 gambar'
+ $('clearPics').hidden=!photos.length
+ $('sample').hidden=!!photos.length
+ $('sample').style.display=photos.length?'none':''
+ photos.forEach(({url},i)=>{
+  const card=document.createElement('div'),img=new Image(),btn=document.createElement('button')
+  img.src=url;img.alt=i?'Bukti '+(i+1):'Resi utama'
+  btn.textContent='Hapus '+(i+1);btn.disabled=busy
+  btn.onclick=()=>removePictures(i)
+  card.append(img,btn);$('gallery').append(card)
+ })
+}
+function removePictures(index=0,all=false){
+ if(sending||busy)return
+ ++request
+ for(const p of photos.splice(index,all?photos.length:1))URL.revokeObjectURL(p.url)
+ sentText=null
+ $('photoAlert').textContent=''
+ paintGallery()
+ if(index!==0)return
+ original=null;$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
+ display(readReceipt(''))
+ if(photos.length)scan(photos[0].file)
+ else{draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
+}
+$('clearPics').onclick=()=>removePictures(0,true)
+function addPictures(files){
+ if(sending)return
+ const list=Array.from(files)
+ if(!list.length)return
+ if(list.some(f=>!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>8388608)){
+  $('photoAlert').textContent='Pilih PNG, JPG atau WebP maksimum 8 MB per gambar.';return
+ }
+ if(sentText!==null)removePictures(0,true)
+ const first=!photos.length
+ const room=3-photos.length
+ $('photoAlert').textContent=list.length>room?'Maksimum 3 gambar. Gambar selebihnya tidak ditambahkan.':''
+ if(!room)return
+ ++request
+ for(const file of list.slice(0,room))photos.push({file,url:URL.createObjectURL(file)})
+ paintGallery()
+ if(first&&!busy)scan(photos[0].file)
+}
 async function scan(file){
  if(sending)return
  if(file&&(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8388608)){put('Gunakan PNG, JPG atau WebP maksimum 8 MB.');return}
- if(busy){
-  if(file){pending=file;put('Screenshot baru diterima. Akan dipindai setelah proses ini selesai.')}
-  return
- }
+ if(busy)return
  ++request
  original=null;sentText=null
  busy=true
  $('plate').value='';$('plateView').hidden=true;$('plateNote').textContent='Membaca plat…'
  $('stage').classList.add('busy')
- for(let e of root.querySelectorAll('main button,section input,section select,section textarea'))e.disabled=true
+ for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=true
  $('details').hidden=true;put('Membaca gambar…')
  try{
  if(file){let img=await createImageBitmap(file),scale=Math.min(2,2600/Math.max(img.width,img.height));c.width=img.width*scale;c.height=img.height*scale;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.close();original=file}else draw()
@@ -690,27 +743,28 @@ async function scan(file){
  }catch{worker=null}
  $('raw').value=scans.join('\n--- Scan 2 ---\n');$('details').hidden=false
  showReadings(scans)
- }catch{worker=null;$('plateNote').textContent='Plat belum terbaca.';display(readReceipt(''));put('Gagal memindai. Cek koneksi dan gambar, lalu coba lagi atau isi manual.')}finally{busy=false;$('stage').classList.remove('busy');for(let e of root.querySelectorAll('main button,section input,section select,section textarea'))e.disabled=false
- if(pending){const next=pending;pending=null;void scan(next)}
+ }catch{worker=null;$('plateNote').textContent='Plat belum terbaca.';display(readReceipt(''));put('Gagal memindai. Cek koneksi dan gambar, lalu coba lagi atau isi manual.')}finally{busy=false;$('stage').classList.remove('busy');for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=false
+ paintGallery()
+ if(!file&&photos.length)void scan(photos[0].file)
  }
 }
 $('sample').onclick=()=>scan();$('stage').onclick=$('upload').onclick=()=>$('file').click()
 $('stage').onkeydown=e=>{if(['Enter',' '].includes(e.key))$('file').click()}
-function take(f){if(f?.type.startsWith('image/'))scan(f);else put('Pilih file gambar.')}
-$('file').onchange=e=>{take(e.target.files[0]);e.target.value=''}
+$('file').onchange=e=>{addPictures(e.target.files);e.target.value=''}
 let request=0
 $('paste').onclick=async()=>{
  const id=++request
  put('Mencari gambar di clipboard…')
  try{
   const entries=await navigator.clipboard.read()
+  const images=[]
   for(const entry of entries){
    const mime=entry.types.find(t=>t.startsWith('image/'))
    if(!mime)continue
    const blob=await entry.getType(mime)
-   if(id===request)take(blob)
-   return
+   images.push(blob)
   }
+  if(images.length){if(id===request)addPictures(images);return}
   if(id===request)put('Belum ada gambar di clipboard. Salin screenshot, lalu tekan Ctrl + V.')
  }catch{
   if(id===request)put('Browser tidak dapat membaca clipboard. Tekan Ctrl + V langsung di halaman ini atau pilih Upload Gambar.')
@@ -720,28 +774,27 @@ window.addEventListener('paste',e=>{
  if(!host.classList.contains("active"))return
  const clip=e.clipboardData
  if(!clip)return
- const image=Array.from(clip.files||[]).find(f=>f.type.startsWith('image/'))||
-  Array.from(clip.items||[]).find(i=>i.kind==='file'&&i.type.startsWith('image/'))?.getAsFile()
- if(image){
+ let images=Array.from(clip.files||[]).filter(f=>f.type.startsWith('image/'))
+ if(!images.length)images=Array.from(clip.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean)
+ if(images.length){
   e.preventDefault()
   if(sending)return
   if($('modal').open)$('modal').close()
-  take(image)
+  addPictures(images)
  }else if(!e.composedPath()[0].closest?.('input,textarea,[contenteditable]')&&!busy){
   put('Salin screenshot terlebih dahulu, lalu tekan Ctrl + V.')
  }
 },true)
 host.addEventListener('dragover',e=>e.preventDefault())
-host.addEventListener('drop',e=>{e.preventDefault();take(e.dataTransfer.files[0])})
+host.addEventListener('drop',e=>{e.preventDefault();addPictures(e.dataTransfer.files)})
 const sendButton=$('sendRecap'),notice=$('sendNotice')
 function prepareSend(){
  const text=$('report').textContent
  const done=sentText===text
  sendButton.disabled=!original||done||sending||text.length>3950
  sendButton.textContent=done?'✓ Sudah dikirim':'💬 Kirim Discord'
- notice.textContent=done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan screenshot asli akan dikirim ke channel Calculator Modifikasi.'
- $('proof').hidden=!original
- if(original)$('proof').src=c.toDataURL('image/jpeg',0.85)
+ notice.textContent=done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan '+photos.length+' gambar akan dikirim bersama ke Discord.'
+ $('proof').replaceChildren(...photos.map(({url},i)=>{const img=new Image();img.src=url;img.alt='Gambar '+(i+1);return img}))
 }
 $('modal').addEventListener('cancel',e=>{if(sending)e.preventDefault()})
 sendButton.onclick=async()=>{
@@ -751,9 +804,12 @@ sendButton.onclick=async()=>{
  $('closeBtn').disabled=true
  const text=$('report').textContent
  try{
-  const filename='rekap-modif-'+Date.now()+'.'+({'image/jpeg':'jpg','image/webp':'webp','image/png':'png'})[original.type]
-  const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments:[{id:0,filename}],components:[{type:17,accent_color:0x4389F8,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items:[{media:{url:'attachment://'+filename},description:'Resi modifikasi'}]}]}]}
-  const ok=await postWebhook('mod',payload,notice,[{file:original,filename}])
+  const stamp=Date.now()
+  const files=photos.map(({file},i)=>({file,filename:'rekap-modif-'+stamp+'-'+(i+1)+'.'+({'image/jpeg':'jpg','image/webp':'webp','image/png':'png'})[file.type]}))
+  const attachments=files.map(({filename},id)=>({id,filename}))
+  const items=files.map(({filename},i)=>({media:{url:'attachment://'+filename},description:i?'Bukti tambahan '+i:'Resi modifikasi'}))
+  const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments,components:[{type:17,accent_color:0x4389F8,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items}]}]}
+  const ok=await postWebhook('mod',payload,notice,files)
   if(ok){sentText=text;sendButton.textContent='✓ Sudah dikirim';put('Laporan dan screenshot berhasil dikirim ke Discord.')}
  }catch{notice.textContent='Pengiriman gagal. Periksa koneksi dan coba lagi.'}
  finally{sending=false;$('closeBtn').disabled=false;sendButton.disabled=sentText===text}

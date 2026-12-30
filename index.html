@@ -101,9 +101,9 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <label class=full>Detail modifikasi<textarea rows=4 id=items placeholder="Daftar modifikasi dan harga"></textarea></label></div>
 <div class="row money"><label>Harga local ($NR)<input id=price inputmode=numeric placeholder="0"></label><div class=tabs><button id=local class=active>Local</button><button id=imp>Import +50%</button></div></div>
 <div class="row total"><span>Total pembayaran</span><b id=total>$NR 0</b></div>
-<button class=primary id=preview>Pratinjau Discord <span>→</span></button></section></div>
-<footer>Gambar diproses di browser. Periksa dan salin laporan melalui Pratinjau Discord.</footer></main>
-<dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><button id=copy class=primary>Salin teks laporan</button></dialog>
+<button class=primary id=preview>Pratinjau &amp; Kirim Discord <span>→</span></button></section></div>
+<footer>Periksa laporan di Pratinjau Discord, lalu tekan Kirim Discord untuk mengirim bersama screenshot asli.</footer></main>
+<dialog class=panel id=modal><div class=row><strong>Pratinjau Discord</strong><button id=closeBtn>Tutup</button></div><pre id=report></pre><img id=proof hidden alt="Screenshot resi yang akan dikirim" style="width:100%;max-height:190px;object-fit:contain"><p id=sendNotice role=status></p><div class=row style="flex-wrap:wrap"><button id=copy>Salin teks laporan</button><button class=primary id=sendRecap>💬 Kirim Discord</button></div></dialog>
 </template>
 <section class="section active" id="section-calculator"><div class="section-head"><div><h2>🧮 Calculator Modifikasi</h2><p>Harga dan pengiraan asal Narasi Garage</p></div><span class="mini-pill">LOCAL / IMPORT +50%</span></div>
 <div class="panel"><h3>Data Pekerja & Pelanggan</h3><div class="fields"><div class="field"><label>Nama Mekanik</label><input id="modMechanic" placeholder="Nama mekanik"></div><div class="field"><label>Senior / Petinggi</label><input id="modSenior" placeholder="Nama senior"></div><div class="field"><label>Nama Customer</label><input id="modCustomer" placeholder="Nama customer"></div><div class="field"><label>Plat Kendaraan</label><input id="modPlate" placeholder="Plat kendaraan"></div><div class="field"><label>Jenis Layanan</label><input id="modService" readonly placeholder="Terisi otomatis"></div></div></div>
@@ -172,7 +172,7 @@ const WEBHOOKS={"mod":"https://canary.discord.com/api/webhooks/15511741909320417
 const $=id=>document.getElementById(id);
 const money=n=>Number(n||0).toLocaleString('en-US');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function setStatus(id,msg,kind=''){const e=$(id);e.textContent=msg;e.className='status '+kind}
+function setStatus(id,msg,kind=''){const e=typeof id==='string'?$(id):id;e.textContent=msg;e.className='status '+kind}
 const safeText=s=>String(s==null?'':s).slice(0,1024);
 let modItems=[],importActive=false;
 let transactions=[];
@@ -658,20 +658,23 @@ function contrast(){
  }
  g.putImageData(p,0,0);return x
 }
-let pending=null
+let pending=null,original=null,sentText=null,sending=false
 async function scan(file){
+ if(sending)return
+ if(file&&(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8388608)){put('Gunakan PNG, JPG atau WebP maksimum 8 MB.');return}
  if(busy){
   if(file){pending=file;put('Screenshot baru diterima. Akan dipindai setelah proses ini selesai.')}
   return
  }
  ++request
+ original=null;sentText=null
  busy=true
  $('plate').value='';$('plateView').hidden=true;$('plateNote').textContent='Membaca plat…'
  $('stage').classList.add('busy')
  for(let e of root.querySelectorAll('main button,section input,section select,section textarea'))e.disabled=true
  $('details').hidden=true;put('Membaca gambar…')
  try{
- if(file){let img=await createImageBitmap(file),scale=Math.min(2,2600/Math.max(img.width,img.height));c.width=img.width*scale;c.height=img.height*scale;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.close()}else draw()
+ if(file){let img=await createImageBitmap(file),scale=Math.min(2,2600/Math.max(img.width,img.height));c.width=img.width*scale;c.height=img.height*scale;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.close();original=file}else draw()
  await loadEngine()
  worker??=await window.Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.1.2',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',logger:m=>put(m.status==='recognizing text'?'Memindai resi '+Math.round(m.progress*100)+'%…':'Menyiapkan OCR…')})
  await worker.setParameters({tessedit_pageseg_mode:'6'})
@@ -721,6 +724,7 @@ window.addEventListener('paste',e=>{
   Array.from(clip.items||[]).find(i=>i.kind==='file'&&i.type.startsWith('image/'))?.getAsFile()
  if(image){
   e.preventDefault()
+  if(sending)return
   if($('modal').open)$('modal').close()
   take(image)
  }else if(!e.composedPath()[0].closest?.('input,textarea,[contenteditable]')&&!busy){
@@ -729,9 +733,35 @@ window.addEventListener('paste',e=>{
 },true)
 host.addEventListener('dragover',e=>e.preventDefault())
 host.addEventListener('drop',e=>{e.preventDefault();take(e.dataTransfer.files[0])})
+const sendButton=$('sendRecap'),notice=$('sendNotice')
+function prepareSend(){
+ const text=$('report').textContent
+ const done=sentText===text
+ sendButton.disabled=!original||done||sending||text.length>3950
+ sendButton.textContent=done?'✓ Sudah dikirim':'💬 Kirim Discord'
+ notice.textContent=done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan screenshot asli akan dikirim ke channel Calculator Modifikasi.'
+ $('proof').hidden=!original
+ if(original)$('proof').src=c.toDataURL('image/jpeg',0.85)
+}
+$('modal').addEventListener('cancel',e=>{if(sending)e.preventDefault()})
+sendButton.onclick=async()=>{
+ if(sending||sendButton.disabled||!original||busy)return
+ sending=true
+ sendButton.disabled=true
+ $('closeBtn').disabled=true
+ const text=$('report').textContent
+ try{
+  const filename='rekap-modif-'+Date.now()+'.'+({'image/jpeg':'jpg','image/webp':'webp','image/png':'png'})[original.type]
+  const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments:[{id:0,filename}],components:[{type:17,accent_color:0x55c6d2,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items:[{media:{url:'attachment://'+filename},description:'Resi modifikasi'}]}]}]}
+  const ok=await postWebhook('mod',payload,notice,[{file:original,filename}])
+  if(ok){sentText=text;sendButton.textContent='✓ Sudah dikirim';put('Laporan dan screenshot berhasil dikirim ke Discord.')}
+ }catch{notice.textContent='Pengiriman gagal. Periksa koneksi dan coba lagi.'}
+ finally{sending=false;$('closeBtn').disabled=false;sendButton.disabled=sentText===text}
+}
+
 $('preview').onclick=()=>{
- $('report').textContent=['NARASI GARAGE • LAPORAN MODIFIKASI','',...Array.from($('fields').querySelectorAll('label'),l=>l.firstChild.textContent+' : '+(l.querySelector('input,select,textarea').value||'—')),'','Local : $NR '+fmt(num($('price').value)),(factor>1?'Total import (+50%)':'Total local')+' : '+$('total').textContent].join('\n')
- $('copy').textContent='Salin teks laporan';$('modal').showModal()
+ $('report').textContent=['NARASI GARAGE • REKAP MODIF','',...Array.from($('fields').querySelectorAll('label'),l=>l.firstChild.textContent+' : '+(l.querySelector('input,select,textarea').value||'—')),'','Local : $NR '+fmt(num($('price').value)),(factor>1?'Total import (+50%)':'Total local')+' : '+$('total').textContent].join('\n')
+ $('copy').textContent='Salin teks laporan';prepareSend();$('modal').showModal()
 }
 $('closeBtn').onclick=()=>$('modal').close()
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('report').textContent);$('copy').textContent='Tersalin ✓'}catch{window.getSelection().selectAllChildren($('report'));$('copy').textContent='Tekan Ctrl + C'}}

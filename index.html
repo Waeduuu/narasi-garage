@@ -752,7 +752,7 @@ sendButton.onclick=async()=>{
  const text=$('report').textContent
  try{
   const filename='rekap-modif-'+Date.now()+'.'+({'image/jpeg':'jpg','image/webp':'webp','image/png':'png'})[original.type]
-  const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments:[{id:0,filename}],components:[{type:17,accent_color:0x55c6d2,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items:[{media:{url:'attachment://'+filename},description:'Resi modifikasi'}]}]}]}
+  const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments:[{id:0,filename}],components:[{type:17,accent_color:0x4389F8,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items:[{media:{url:'attachment://'+filename},description:'Resi modifikasi'}]}]}]}
   const ok=await postWebhook('mod',payload,notice,[{file:original,filename}])
   if(ok){sentText=text;sendButton.textContent='✓ Sudah dikirim';put('Laporan dan screenshot berhasil dikirim ke Discord.')}
  }catch{notice.textContent='Pengiriman gagal. Periksa koneksi dan coba lagi.'}
@@ -760,7 +760,23 @@ sendButton.onclick=async()=>{
 }
 
 $('preview').onclick=()=>{
- $('report').textContent=['NARASI GARAGE • REKAP MODIF','',...Array.from($('fields').querySelectorAll('label'),l=>l.firstChild.textContent+' : '+(l.querySelector('input,select,textarea').value||'—')),'','Local : $NR '+fmt(num($('price').value)),(factor>1?'Total import (+50%)':'Total local')+' : '+$('total').textContent].join('\n')
+ const value=id=>$(id).value.trim().replace(/\s+/g,' ')||'-'
+ const base=num($('price').value),imported=factor>1,fee=imported?Math.round(base*.5):0
+ const amount=n=>'$NR '+n.toLocaleString('en-US')
+ const role=value('rank')
+ const fields=[
+  ['👨‍🔧 MEKANIK',value('mechanic')],
+  ['⭐ SENIOR / PETINGGI',role==='MEKANIK'?'-':role],
+  ['👤 CUSTOMER',value('customer')],
+  ['🚘 PLAT KENDARAAN',value('plate')],
+  ['🌍 KATEGORI',imported?'IMPORT (+50%)':'LOCAL'],
+  ['🛠️ JENIS LAYANAN',value('kind')==='-'?'HARGA MANUAL':value('kind')],
+  ['🧾 SUMBER HARGA','HARGA LOCAL MANUAL / RESI'],
+  ['💵 HARGA LOCAL',amount(base)],
+  ['💸 BIAYA IMPORT (+50%)',amount(fee)],
+  ['💰 GRAND TOTAL','**'+amount(base+fee)+'**']
+ ]
+ $('report').textContent=['## 🚗 NARASI GARAGE | MODIFIKASI','**LAPORAN MODIFIKASI KENDARAAN**\nInformasi mekanik, pelanggan, dan rincian biaya.',...fields.map(([name,v])=>'**'+name+'**\n'+v)].join('\n\n')
  $('copy').textContent='Salin teks laporan';prepareSend();$('modal').showModal()
 }
 $('closeBtn').onclick=()=>$('modal').close()

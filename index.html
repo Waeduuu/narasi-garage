@@ -77,7 +77,7 @@ button:hover{filter:brightness(1.14)}button:disabled{opacity:.55;cursor:wait}
 canvas{width:min(100%,320px);max-height:350px;object-fit:contain}
 .tools{margin:14px 0 8px}.tools button{flex:1;padding:12px 4px}svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8}
 #status{font-size:13px;color:var(--green);margin-top:16px}
-.full,.names,#plateView{grid-column:1/-1}#plateView{width:100%;max-height:125px;border-radius:6px}
+.full,.names,#plateView{grid-column:1/-1}#roundFix:empty{display:none}#roundFix{display:flex;flex-wrap:wrap;gap:6px}#roundFix button{padding:5px 10px;font-size:11px}#plateView{width:100%;max-height:125px;border-radius:6px}
 #customerNote,#plateNote{display:block;margin-top:6px;font-size:11px;font-weight:500;overflow-wrap:anywhere}#customerNote.warn,#plateNote.warn{color:#ffc875}
 .missing:placeholder-shown{border-color:#a88140}
 .tabs{gap:3px;padding:4px;background:var(--input);border-radius:12px}.tabs button{padding:9px;border:0}.tabs button:not(.active){background:none;color:var(--muted)}
@@ -95,12 +95,12 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <div class="row tools"><button id=upload><svg viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/></svg>Upload Gambar</button><button id=paste class=primary><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1" fill="var(--cyan)"/><path d="M9 12h6m-6 4h6"/></svg>Paste Screenshot</button></div>
 <small>PNG, JPG, WebP · Maks. 8 MB per gambar. Tekan <b>Ctrl + V</b> berulang kali.</small>
 <div class=row style="margin-top:12px"><strong id=count>0 / 3 gambar</strong><button type=button id=clearPics hidden>Hapus semua</button></div>
-<small>Gambar pertama untuk scan resi. Gambar 2 dan 3 sebagai bukti tambahan.</small>
-<div id=gallery class=shots></div><div id=photoAlert role=status></div><button id=sample>Gunakan contoh</button>
+<small>Masukkan 1–3 gambar dari atas ke bawah. Sisakan 2–3 baris yang sama antar gambar. Total diambil dari resi terakhir yang menampilkan total.</small>
+<div id=mergeInfo role=status style="font-size:13px;color:#ffca78"></div><div id=gallery class=shots></div><div id=photoAlert role=status></div><button id=sample>Gunakan contoh</button>
 <div id=status role=status>Resi contoh siap dipindai.</div><details id=details hidden><summary>Periksa atau koreksi teks OCR</summary><textarea id=raw rows=9 aria-label="Teks OCR"></textarea><button id=apply>Isi ulang dari teks</button></details>
 </section><section class=panel><h3>👤 Data Pekerja &amp; Pelanggan</h3><div class=fields id=fields>
 <label>Nama mekanik<input id=mechanic placeholder="Isi sekali"></label><label>Jabatan<select id=rank><option value="">Pilih jabatan</option><option>MEKANIK</option><option>SENIOR</option><option>HRD</option><option>SUPERVISOR</option><option>MANAGER</option><option>BOSS</option><option>CEO</option></select></label>
-<div class="names"><small>Nama dan jabatan disimpan di browser ini.</small><button id=forget>Reset profil</button></div><label>Nama customer<input id=customer autocomplete="off" placeholder="Nama customer"><small id=customerNote></small></label><label>Plat kendaraan<input id=plate autocomplete="off" placeholder="Nomor plat"><small id=plateNote>Dicek dua kali saat scan.</small></label><canvas id=plateView hidden aria-label="Nama customer dan plat pada resi"></canvas>
+<div class="names"><small>Nama dan jabatan disimpan di browser ini.</small><button id=forget>Reset profil</button></div><label>Nama customer<input id=customer autocomplete="off" placeholder="Nama customer"><small id=customerNote></small></label><label>Plat kendaraan<input id=plate autocomplete="off" placeholder="Nomor plat"><small id=plateNote>Dicek dua kali saat scan.</small></label><div class=full id=roundFix></div><canvas id=plateView hidden aria-label="Nama customer dan plat pada resi"></canvas>
 <label class=full>Jenis layanan<input id=kind placeholder="Jenis layanan"></label>
 <label class=full>Detail modifikasi<textarea rows=4 id=items placeholder="Daftar modifikasi dan harga"></textarea></label></div>
 <div class="row money"><label>Harga local ($NR)<input id=price inputmode=numeric placeholder="0"></label><div class=tabs><button id=local class=active>Local</button><button id=imp>Import +50%</button></div></div>
@@ -464,6 +464,35 @@ function loadEngine(){
 }
 
 
+// Inspect the width of separated glyphs in the game's plate column only.
+function checkRoundGlyphs(text,canvas){
+ if(!/[O0]/.test(text))return text
+ const w=canvas.width,h=canvas.height,p=canvas.getContext('2d').getImageData(0,0,w,h).data
+ const votes=Array.from(text,()=>[])
+ for(const threshold of [140,155,170,180,190,200,210,220]){
+  const runs=[]
+  let run
+  for(let x=0;x<w;x++){
+   let top=h,bottom=-1
+   for(let y=0;y<h;y++)if(p[(y*w+x)*4+1]>=threshold){top=Math.min(y,top);bottom=y}
+   if(bottom<0){run=null;continue}
+   if(!run){run={x,top,bottom};runs.push(run)}
+   run.end=x;run.top=Math.min(run.top,top);run.bottom=Math.max(run.bottom,bottom)
+  }
+  const glyphs=runs.filter(r=>r.bottom-r.top>=h*.12)
+  if(glyphs.length!==text.replace(/ /g,'').length)continue
+  let j=0
+  for(let i=0;i<text.length;i++){
+   if(text[i]===' ')continue
+   const r=glyphs[j++]
+   if(!/[O0]/.test(text[i]))continue
+   const ratio=(r.end-r.x+1)/(r.bottom-r.top+1)
+   if(ratio>=.56&&ratio<=.82)votes[i].push('0')
+   else if(ratio>=.94&&ratio<=1.12)votes[i].push('O')
+  }
+ }
+ return Array.from(text,(v,i)=>votes[i].length>=2?consensus(votes[i])||v:v).join('')
+}
 function cleanName(text){
  const v=text.trim().replace(/\s+/g,' ')
  return v&&!/\d\s*\/\s*\d|\b(?:terpasang|plat kendaraan|nama customer)\b|^plat$|^customer$|\$/i.test(v)?v:''
@@ -473,7 +502,25 @@ function consensus(values){
  const best=votes.find(v=>votes.filter(x=>x===v).length>votes.length/2)
  return votes.length>=2&&best?best:''
 }
+function renderRoundFix(){
+ const box=$('roundFix')
+ box.replaceChildren()
+ const field=$('plate')
+ Array.from(field.value).forEach((ch,i)=>{
+  if(!/[0Oo]/.test(ch))return
+  const b=document.createElement('button')
+  const replacement=ch==='0'?'O':'0'
+  b.type='button';b.textContent='Karakter '+(i+1)+': '+ch+' → '+replacement
+  b.onclick=()=>{
+   if(busy||sending)return
+   field.value=field.value.slice(0,i)+replacement+field.value.slice(i+1)
+   field.dispatchEvent(new Event('input'))
+  }
+  box.append(b)
+ })
+}
 function identityNotes(data,names,plates){
+ renderRoundFix()
  for(const [key,title,values] of [['customer','Nama',names],['plate','Plat',plates]]){
   const note=$(key+'Note'),distinct=[...new Set(values.filter(Boolean))]
   note.classList.toggle('warn',!data[key]||distinct.length>1)
@@ -538,23 +585,32 @@ async function readColumns(page){
   data.plate=consensus(retry)
   plateReads.push(...retry)
  }
- const mods=[]
- for(const l of rows.slice(rows.indexOf(row)+1)){
-  const line=fixCurrency(l.text).replace(/^[^a-z0-9]+/i,'').trim()
-  if(/^total\b/i.test(line))break
-  if(/^stock\b/i.test(line)){mods.push('Stock $0');continue}
-  const item=line.match(/^(.+?)\s*\$\s*(?:NR\s*)?([0-9.,]+)/i)
-  if(item)mods.push(item[1].trim().replace(/([a-z])lv[l1](?=$)/i,'$1 Lv 1').replace(/([a-z])lv(\d+)/i,'$1 Lv $2')+' $'+fmt(num(item[2])))
+ const originalPlate=data.plate
+ data.plate=checkRoundGlyphs(data.plate,cutOriginal(x,w))
+ function cutOriginal(left,width){
+  const out=document.createElement('canvas')
+  out.width=width;out.height=h
+  out.getContext('2d').drawImage(c,left,y,width,h,0,0,width,h)
+  return out
  }
+ if(originalPlate!==data.plate)plateReads.push(data.plate)
+ const mods=receiptRows(rows.slice(rows.indexOf(row)+1))
  if(mods.length){
   data.items=mods.join('\n')
   data.kind=[performance.test(data.items)?'Performance':'',cosmetic.test(data.items)?'Cosmetic':''].filter(Boolean).join(' + ')
  }
- $('raw').value=['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')
- $('details').hidden=false
- display(data)
- identityNotes(data,nameReads,plateReads)
- return true
+ return {data,names:nameReads,plates:plateReads,raw:['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')}
+}
+function receiptRows(rows){
+ const mods=[]
+ for(const l of rows){
+  const line=fixCurrency(l.text).replace(/^[^a-z0-9]+/i,'').trim()
+  if(/^(?:grand total|total|otal|tal|jumlah|harga local)\b/i.test(line))break
+  if(/^stock\b/i.test(line)){mods.push('Stock $0');continue}
+  const item=line.match(/^(.+?)\s*\$\s*(?:NR\s*)?([0-9.,]+)/i)
+  if(item)mods.push(item[1].trim().replace(/([a-z])lv[l1](?=$)/i,'$1 Lv 1').replace(/([a-z])lv(\d+)/i,'$1 Lv $2')+' $'+fmt(num(item[2])))
+ }
+ return mods
 }
 const $=id=>root.getElementById(id),c=$('pic'),ctx=c.getContext('2d'),fmt=n=>n.toLocaleString('id-ID'),num=s=>Number(s.replace(/\D/g,'')),put=t=>$('status').textContent=t
 let factor=1,worker,busy=false
@@ -663,17 +719,21 @@ function plateDecision(scans){
  const agreed=readings.length>=2&&readings.every(v=>v.length===1)&&all.length===1
  return {value:agreed?all[0]:'',all}
 }
-function showReadings(scans,manual=false){
+function parseScans(scans,manual=false){
  const names=scans.map(t=>cleanName(readReceipt(t).customer))
  const data=scans.map(readReceipt).reduce((a,b)=>{for(const k in a)if(!a[k])a[k]=b[k];return a})
  const {value,all}=plateDecision(scans)
  data.plate=manual&&all.length===1?all[0]:value
  data.customer=manual?names[0]:consensus(names)
  if(!manual&&/plat\s+terpasang/i.test(scans.join(' '))){data.customer='';data.plate=''}
- display(data)
- identityNotes(data,names,all)
+ return {data,names,plates:all,raw:scans.join('\n--- Scan 2 ---\n')}
 }
-for(const k of ['plate','customer'])$(k).oninput=()=>{$(k+'Note').textContent='Diedit manual.';$(k+'Note').classList.remove('warn')}
+function showReadings(scans,manual=false){
+ const page=parseScans(scans,manual)
+ display(page.data)
+ identityNotes(page.data,page.names,page.plates)
+}
+for(const k of ['plate','customer'])$(k).oninput=()=>{if(k==='plate')renderRoundFix();$(k+'Note').textContent='Diedit manual.';$(k+'Note').classList.remove('warn')}
 $('apply').onclick=()=>showReadings($('raw').value.split('--- Scan 2 ---'),true)
 function platePreview(page){
  const lines=(page.blocks||[]).flatMap(b=>b.paragraphs||[]).flatMap(p=>p.lines||[])
@@ -710,7 +770,7 @@ function paintGallery(){
  $('sample').style.display=photos.length?'none':''
  photos.forEach(({url},i)=>{
   const card=document.createElement('div'),img=new Image(),btn=document.createElement('button')
-  img.src=url;img.alt=i?'Bukti '+(i+1):'Resi utama'
+  img.src=url;img.alt='Resi '+(i+1)
   btn.textContent='Hapus '+(i+1);btn.disabled=busy
   btn.onclick=()=>removePictures(i)
   card.append(img,btn);$('gallery').append(card)
@@ -723,11 +783,11 @@ function removePictures(index=0,all=false){
  sentText=null
  $('photoAlert').textContent=''
  paintGallery()
- if(index!==0)return
+ if(photos.length){scan(photos[0].file);return}
+ lastMain=null;conflict=false;$('roundFix').replaceChildren();$('mergeInfo').textContent=''
  original=null;$('customerNote').textContent='';$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
  display(readReceipt(''))
- if(photos.length)scan(photos[0].file)
- else{draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
+ {draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
 }
 $('clearPics').onclick=()=>removePictures(0,true)
 function addPictures(files){
@@ -738,46 +798,176 @@ function addPictures(files){
   $('photoAlert').textContent='Pilih PNG, JPG atau WebP maksimum 8 MB per gambar.';return
  }
  if(sentText!==null)removePictures(0,true)
- const first=!photos.length
  const room=3-photos.length
  $('photoAlert').textContent=list.length>room?'Maksimum 3 gambar. Gambar selebihnya tidak ditambahkan.':''
  if(!room)return
  ++request
  for(const file of list.slice(0,room))photos.push({file,url:URL.createObjectURL(file)})
  paintGallery()
- if(first&&!busy)scan(photos[0].file)
+ if(!busy)scan(photos[0].file)
 }
-async function scan(file){
- if(sending)return
- if(file&&(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8388608)){put('Gunakan PNG, JPG atau WebP maksimum 8 MB.');return}
- if(busy)return
- ++request
- original=null;sentText=null
- busy=true
- $('customer').value='';$('customerNote').textContent='Membaca nama…';$('plate').value='';$('plateView').hidden=true;$('plateNote').textContent='Membaca plat…'
- $('stage').classList.add('busy')
- for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=true
- $('details').hidden=true;put('Membaca gambar…')
- try{
- if(file){let img=await createImageBitmap(file),scale=Math.min(2,2600/Math.max(img.width,img.height));c.width=img.width*scale;c.height=img.height*scale;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.close();original=file}else draw()
+let lastMain=null,previous={},conflict=false
+function rowKey(line){
+ const cleaned=fixCurrency(line).replace(/\s+pasang\b.*$/i,'').toLowerCase()
+ const price=cleaned.match(/(?:\$\s*(?:nr)?|nr|rp\.?|idr)\s*([0-9.,]+)|\s([0-9][0-9.,]{3,})$/i)
+ const label=(price?cleaned.slice(0,price.index):cleaned).replace(/[^a-z0-9]/g,'')
+ return label+'|'+(price?num(price[1]||price[2]):'')
+}
+function appendNew(existing,incoming){
+ const a=existing.map(rowKey),b=incoming.map(rowKey)
+ if(!b.length)return 0
+ if(b.length<=a.length&&a.some((_,i)=>i+b.length<=a.length&&b.every((v,j)=>a[i+j]===v)))return b.length
+ let overlap=Math.min(a.length,b.length)
+ while(overlap){
+  const tail=a.slice(-overlap)
+  const exact=tail.filter((v,j)=>v===b[j]).length
+  if(exact===overlap)break
+  if(overlap>=3&&exact===overlap-1&&tail.every((v,j)=>v.split('|')[0]===b[j].split('|')[0]))break
+  overlap--
+ }
+ existing.push(...incoming.slice(overlap))
+ return overlap
+}
+function combine(){
+ const same=photos[0]===lastMain,keep=same?factor:1
+ const data=readReceipt(''),lines=[],counts=[],notes=[],errors=[]
+ let skip=0
+ for(const [i,p] of photos.entries()){
+  const page=p.page
+  if(!page){errors.push('Gambar '+(i+1)+' gagal dipindai. Hapus atau ganti gambar ini.');continue}
+  const d=page.data
+  for(const key of ['customer','plate']){
+   if(!d[key])continue
+   if(data[key]&&data[key].toUpperCase()!==d[key].toUpperCase()){
+    errors.push((key==='plate'?'Plat':'Nama customer')+' gambar '+(i+1)+' berbeda. Periksa atau hapus gambar tersebut.')
+   }else data[key] ||= d[key]
+  }
+  data.mechanic ||= d.mechanic
+  if(d.price!=='')data.price=d.price
+  const rows=d.items.split('\n').map(v=>v.trim()).filter(Boolean)
+  const overlap=appendNew(lines,rows)
+  counts.push('Gambar '+(i+1)+': +'+(rows.length-overlap))
+  skip+=overlap
+  if(!rows.length&&!d.price&&photos.length>1)notes.push('Cek gambar '+(i+1)+', item tidak terbaca.')
+  if(overlap===1)notes.push('Periksa satu baris yang sama di batas gambar '+(i+1)+'.')
+ }
+ data.items=lines.join('\n')
+ data.kind=[performance.test(data.items)?'Performance':'',cosmetic.test(data.items)?'Cosmetic':''].filter(Boolean).join(' + ')||photos.find(p=>p.page?.data.kind)?.page.data.kind||''
+ if(photos.length===1&&photos[0].page)data.kind=photos[0].page.data.kind
+ if(same){
+  for(const key of ['customer','plate','mechanic','kind','price']){
+   if($(key).value&&previous[key]!==$(key).value)data[key]=$(key).value
+  }
+  if($('items').value!==previous.items&&previous.items){
+   const edited=$('items').value.split('\n')
+   const before=previous.items.split('\n')
+   if(edited.length===before.length)data.items=lines.map((v,i)=>v===before[i]?edited[i]:v).join('\n')
+  }
+ }
+ lastMain=photos[0]
+ display(data);calc(keep)
+ previous=Object.fromEntries(Object.keys(data).map(k=>[k,$(k).value]))
+ conflict=errors.length>0
+ const primary=photos.find(p=>p.page?.data.customer||p.page?.data.plate)?.page
+ const pv=$('plateView')
+ pv.hidden=!primary?.crop
+ if(primary?.crop){pv.width=primary.crop.width;pv.height=primary.crop.height;pv.getContext('2d').drawImage(primary.crop,0,0)}
+ identityNotes(data,primary?.names||[],primary?.plates||[])
+ if(/[O0]/i.test(data.plate))$('plateNote').textContent='Periksa angka 0 dan huruf O pada gambar asli.'
+ $('raw').value=photos.length===1&&primary?primary.raw:['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')
+ $('details').hidden=false
+ const prices=lines.map(l=>rowKey(l).split('|')[1])
+ if(photos.length>1&&prices.length&&prices.every(Boolean)&&data.price&&prices.reduce((a,x)=>a+Number(x),0)!==num(data.price))notes.push('Jumlah item berbeda dari total resi. Periksa baris dan harga.')
+ $('mergeInfo').textContent=[...errors,...notes,photos.length>1?counts.join(' · ')+' · '+skip+' baris tumpang tindih dilewati.':''].filter(Boolean).join(' ')
+ if(conflict)put('Periksa gambar sebelum mengirim laporan.')
+}
+ 
+function itemImage(){
+ const out=document.createElement('canvas');out.width=c.width;out.height=c.height
+ const g=out.getContext('2d')
+ g.drawImage(c,0,0)
+ const bitmap=g.getImageData(0,0,c.width,c.height),a=bitmap.data
+ const green=new Uint32Array(c.width)
+ for(let i=0;i<a.length;i+=4){
+  if(a[i+1]>120&&a[i+1]>a[i]*1.5&&a[i+2]>65)green[(i/4)%c.width]++
+ }
+ let stop=green.findIndex((v,x)=>x>c.width*.63&&v>c.height*.24)
+ if(stop<0)stop=c.width
+ for(let i=0;i<a.length;i+=4){
+  const x=(i/4)%c.width
+  let v=x>=stop||x<c.width*.09?0:a[i+1]
+  a[i]=a[i+1]=a[i+2]=(130-v)*1.6+125
+ }
+ g.putImageData(bitmap,0,0);return out
+}
+async function readPage(file){
+ $('plateView').hidden=true
+ if(file){
+  const img=await createImageBitmap(file),scale=Math.min(2,2600/Math.max(img.width,img.height))
+  c.width=img.width*scale;c.height=img.height*scale;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.close()
+ }else draw()
  await loadEngine()
- worker??=await window.Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.1.2',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',logger:m=>put(m.status==='recognizing text'?'Memindai resi '+Math.round(m.progress*100)+'%…':'Menyiapkan OCR…')})
+  worker??=await window.Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.1.2',langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',logger:m=>put(m.status==='recognizing text'?'Memindai resi '+Math.round(m.progress*100)+'%…':'Menyiapkan OCR…')})
  await worker.setParameters({tessedit_pageseg_mode:'6'})
  const first=(await worker.recognize(c,{}, {text:true,blocks:true})).data
- try{if(await readColumns(first))return}catch{}
- platePreview(first)
- const scans=[first.text]
+ let page
+ try{page=await readColumns(first)}catch{}
+ if(!page){
+  platePreview(first)
+  const scans=[first.text];await worker.setParameters({tessedit_pageseg_mode:'6'});const enhanced=(await worker.recognize(itemImage())).data.text
+  try{
+   await worker.setParameters({tessedit_pageseg_mode:'11'})
+   const second=(await worker.recognize(contrast(),{},{text:true,blocks:true})).data
+   if($('plateView').hidden)platePreview(second)
+   scans.push(second.text)
+  }catch{worker=null}
+  page=parseScans(scans)
+  const rawRows=receiptRows(first.text.split('\n').map(text=>({text})))
+  const cleanRows=receiptRows(enhanced.split('\n').map(text=>({text})))
+  const mods=cleanRows.length>rawRows.length?cleanRows:rawRows
+  if(!page.data.price&&/total/i.test(enhanced))page.data.price=readReceipt(enhanced).price
+  if(mods.length&&mods.length>=page.data.items.split('\n').filter(Boolean).length)page.data.items=mods.join('\n')
+ }
+ const pv=$('plateView')
+ if(!pv.hidden){
+  page.crop=document.createElement('canvas');page.crop.width=pv.width;page.crop.height=pv.height
+  page.crop.getContext('2d').drawImage(pv,0,0)
+ }
+ return page
+}
+async function scan(file){
+ if(busy||sending)return
+ busy=true;sentText=null;original=null
+ $('stage').classList.add('busy')
+ const controls=root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea')
+ for(const e of controls)e.disabled=true
+ $('details').hidden=true
  try{
-  await worker.setParameters({tessedit_pageseg_mode:'11'})
-  const second=(await worker.recognize(contrast(),{},{text:true,blocks:true})).data
-  if($('plateView').hidden)platePreview(second)
-  scans.push(second.text)
- }catch{worker=null}
- $('raw').value=scans.join('\n--- Scan 2 ---\n');$('details').hidden=false
- showReadings(scans)
- }catch{worker=null;$('customerNote').textContent='Nama belum terbaca.';$('plateNote').textContent='Plat belum terbaca.';display(readReceipt(''));put('Gagal memindai. Cek koneksi dan gambar, lalu coba lagi atau isi manual.')}finally{busy=false;$('stage').classList.remove('busy');for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=false
- paintGallery()
- if(!file&&photos.length)void scan(photos[0].file)
+  if(!file){
+   const page=await readPage()
+   display(page.data);identityNotes(page.data,page.names,page.plates)
+   $('raw').value=page.raw;$('details').hidden=false
+  }
+  for(let i=0;i<photos.length;i++){
+   const p=photos[i]
+   if(p.page)continue
+   put('Memindai gambar '+(i+1)+' dari '+photos.length+'…')
+   try{p.page=await readPage(p.file)}catch{worker=null;p.page=null}
+  }
+  if(photos.length){
+   if(photos[0].page&&photos.length>1){
+    const im=await createImageBitmap(photos[0].file)
+    const scale=Math.min(2,2600/Math.max(im.width,im.height))
+    c.width=im.width*scale;c.height=im.height*scale;ctx.drawImage(im,0,0,c.width,c.height);im.close()
+   }
+   original=photos[0].file
+   combine()
+  }
+ }catch{conflict=true;put('Gagal memindai. Coba lagi.')}
+ finally{
+  busy=false;$('stage').classList.remove('busy')
+  for(const e of controls)e.disabled=false
+  paintGallery()
  }
 }
 $('sample').onclick=()=>scan();$('stage').onclick=$('upload').onclick=()=>$('file').click()
@@ -824,9 +1014,9 @@ function prepareSend(){
  const text=$('report').textContent
  const done=sentText===text
  const missing=!$('customer').value.trim()||!$('plate').value.trim()
- sendButton.disabled=missing||!original||done||sending||text.length>3950
+ sendButton.disabled=conflict||!$('price').value.trim()||missing||!original||done||sending||text.length>3950
  sendButton.textContent=done?'✓ Sudah dikirim':'💬 Kirim Discord'
- notice.textContent=missing?'Lengkapi nama customer dan plat kendaraan sesuai resi sebelum mengirim.':done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan '+photos.length+' gambar akan dikirim bersama ke Discord.'
+ notice.textContent=conflict?'Periksa gambar yang berbeda atau gagal dipindai.':!$('price').value.trim()?'Isi harga total resi terlebih dahulu.':missing?'Lengkapi nama customer dan plat kendaraan sesuai resi sebelum mengirim.':done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan '+photos.length+' gambar akan dikirim bersama ke Discord.'
  $('proof').replaceChildren(...photos.map(({url},i)=>{const img=new Image();img.src=url;img.alt='Gambar '+(i+1);return img}))
 }
 $('modal').addEventListener('cancel',e=>{if(sending)e.preventDefault()})
@@ -840,7 +1030,7 @@ sendButton.onclick=async()=>{
   const stamp=Date.now()
   const files=photos.map(({file},i)=>({file,filename:'rekap-modif-'+stamp+'-'+(i+1)+'.'+({'image/jpeg':'jpg','image/webp':'webp','image/png':'png'})[file.type]}))
   const attachments=files.map(({filename},id)=>({id,filename}))
-  const items=files.map(({filename},i)=>({media:{url:'attachment://'+filename},description:i?'Bukti tambahan '+i:'Resi modifikasi'}))
+  const items=files.map(({filename},i)=>({media:{url:'attachment://'+filename},description:'Resi modifikasi '+(i+1)}))
   const payload={username:'Narasi Garage • Rekap Modif',allowed_mentions:{parse:[]},flags:32768,attachments,components:[{type:17,accent_color:0x4389F8,components:[{type:10,content:text},{type:14,divider:true,spacing:1},{type:12,items}]}]}
   const ok=await postWebhook('mod',payload,notice,files)
   if(ok){sentText=text;sendButton.textContent='✓ Sudah dikirim';put('Laporan dan screenshot berhasil dikirim ke Discord.')}
@@ -876,3 +1066,4 @@ draw()
 })()
 </script>
 </body></html>
+

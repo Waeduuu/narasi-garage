@@ -78,7 +78,7 @@ canvas{width:min(100%,320px);max-height:350px;object-fit:contain}
 .tools{margin:14px 0 8px}.tools button{flex:1;padding:12px 4px}svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8}
 #status{font-size:13px;color:var(--green);margin-top:16px}
 .full,.names,#plateView{grid-column:1/-1}#plateView{width:100%;max-height:125px;border-radius:6px}
-#plateNote{display:block;margin-top:6px;font-size:11px;font-weight:500;overflow-wrap:anywhere}#plateNote.warn{color:#ffc875}
+#customerNote,#plateNote{display:block;margin-top:6px;font-size:11px;font-weight:500;overflow-wrap:anywhere}#customerNote.warn,#plateNote.warn{color:#ffc875}
 .missing:placeholder-shown{border-color:#a88140}
 .tabs{gap:3px;padding:4px;background:var(--input);border-radius:12px}.tabs button{padding:9px;border:0}.tabs button:not(.active){background:none;color:var(--muted)}
 .money{margin:18px 0;flex-wrap:wrap}.money label{flex:1;min-width:125px}.total{padding:16px 0;border-top:1px solid var(--border);font-size:13px;flex-wrap:wrap}.total b{color:var(--green);font-size:clamp(19px,3vw,25px)}
@@ -100,7 +100,7 @@ footer{text-align:center;padding:5px 0}dialog.panel{margin:auto;width:min(480px,
 <div id=status role=status>Resi contoh siap dipindai.</div><details id=details hidden><summary>Periksa atau koreksi teks OCR</summary><textarea id=raw rows=9 aria-label="Teks OCR"></textarea><button id=apply>Isi ulang dari teks</button></details>
 </section><section class=panel><h3>👤 Data Pekerja &amp; Pelanggan</h3><div class=fields id=fields>
 <label>Nama mekanik<input id=mechanic placeholder="Isi sekali"></label><label>Jabatan<select id=rank><option value="">Pilih jabatan</option><option>MEKANIK</option><option>SENIOR</option><option>HRD</option><option>SUPERVISOR</option><option>MANAGER</option><option>BOSS</option><option>CEO</option></select></label>
-<div class="names"><small>Nama dan jabatan disimpan di browser ini.</small><button id=forget>Reset profil</button></div><label>Nama customer<input id=customer placeholder="Nama customer"></label><label>Plat kendaraan<input id=plate autocomplete="off" placeholder="Nomor plat"><small id=plateNote>Dicek dua kali saat scan.</small></label><canvas id=plateView hidden aria-label="Potongan baris plat dari resi"></canvas>
+<div class="names"><small>Nama dan jabatan disimpan di browser ini.</small><button id=forget>Reset profil</button></div><label>Nama customer<input id=customer autocomplete="off" placeholder="Nama customer"><small id=customerNote></small></label><label>Plat kendaraan<input id=plate autocomplete="off" placeholder="Nomor plat"><small id=plateNote>Dicek dua kali saat scan.</small></label><canvas id=plateView hidden aria-label="Nama customer dan plat pada resi"></canvas>
 <label class=full>Jenis layanan<input id=kind placeholder="Jenis layanan"></label>
 <label class=full>Detail modifikasi<textarea rows=4 id=items placeholder="Daftar modifikasi dan harga"></textarea></label></div>
 <div class="row money"><label>Harga local ($NR)<input id=price inputmode=numeric placeholder="0"></label><div class=tabs><button id=local class=active>Local</button><button id=imp>Import +50%</button></div></div>
@@ -464,12 +464,29 @@ function loadEngine(){
 }
 
 
+function cleanName(text){
+ const v=text.trim().replace(/\s+/g,' ')
+ return v&&!/\d\s*\/\s*\d|\b(?:terpasang|plat kendaraan|nama customer)\b|^plat$|^customer$|\$/i.test(v)?v:''
+}
+function consensus(values){
+ const votes=values.filter(Boolean)
+ const best=votes.find(v=>votes.filter(x=>x===v).length>votes.length/2)
+ return votes.length>=2&&best?best:''
+}
+function identityNotes(data,names,plates){
+ for(const [key,title,values] of [['customer','Nama',names],['plate','Plat',plates]]){
+  const note=$(key+'Note'),distinct=[...new Set(values.filter(Boolean))]
+  note.classList.toggle('warn',!data[key]||distinct.length>1)
+  note.textContent=!data[key]?(distinct.length?'Bacaan belum pasti. Cek resi dan isi manual.':title+' tidak terbaca. Isi manual.'):distinct.length>1?'Ada perbedaan bacaan. Cocokkan dengan resi.':'Cocokkan dengan resi.'
+ }
+}
 async function readColumns(page){
  const rows=(page.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines))
  const heading=rows.find(l=>/\bplat\b/i.test(l.text)&&/terpasang/i.test(l.text))
- let row=rows.find(l=>/\d\s*\/\s*\d+/.test(l.text)&&l.words.length>=2)
+ const near=heading?rows.slice(rows.indexOf(heading)+1,rows.indexOf(heading)+4):rows.slice(0,7)
+ let row=near.find(l=>/\b[0-9Oo]+\s*\/\s*\d+\b/.test(l.text)&&l.words.length>=2)
  if(!heading&&!(/resi modifikasi|terpasang/i.test(page.text)&&row))return false
- if(!row&&heading)row=rows[rows.indexOf(heading)+1]
+ if(!row&&heading)row=near[0]
  if(!row)return false
  const a=heading?.words.find(w=>/^plat$/i.test(w.text)),b=heading?.words.find(w=>/terpasang/i.test(w.text))
  const idx=row.words.findIndex(w=>w.text.includes('/'))
@@ -477,35 +494,50 @@ async function readColumns(page){
  const start=a?.bbox.x0??token?.bbox.x0,end=b?.bbox.x0??row.words[idx]?.bbox.x0
  if(!(end>start))return false
  const unit=(end-start)/116
+ if(heading&&Math.abs((row.bbox.y0+row.bbox.y1-heading.bbox.y0-heading.bbox.y1)/2-21*unit)>10*unit)return false
  const x=Math.round(start-4*unit),y=Math.round((row.bbox.y0+row.bbox.y1)/2-11.5*unit)
  const w=Math.round(112*unit),h=Math.round(23*unit)
  if(x<0||w<25||y<0||x+w>c.width||y+h>c.height)return false
+ const left=Math.max(0,Math.round(x-190*unit)),width=x-left-Math.round(2*unit)
+ if(width<80*unit)return false
  const crop=$('plateView')
- crop.width=w;crop.height=h
- crop.getContext('2d').drawImage(c,x,y,w,h,0,0,w,h)
+ crop.width=x+w-left;crop.height=h
+ crop.getContext('2d').drawImage(c,left,y,crop.width,h,0,0,crop.width,h)
  crop.hidden=false
- function cut(left,width,scale){
+ function cut(left,width,scale,contrast=1.5){
   const out=document.createElement('canvas');out.width=Math.round(width*scale/unit);out.height=23*scale
   const g=out.getContext('2d')
-  g.filter='grayscale(1) invert(1) contrast(1.5)'
+  g.filter='grayscale(1) invert(1) contrast('+contrast+')'
   g.drawImage(c,left,y,width,h,0,0,out.width,out.height)
   return out
  }
  await worker.setParameters({tessedit_pageseg_mode:'7'})
  const read=async image=>(await worker.recognize(image)).data.text.trim()
- const plateReads=[]
- for(const size of [3,5,7]){
-  const result=(await read(cut(x,w,size))).toUpperCase().replace(/\s+/g,' ')
-  if(/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(result)&&result.length>=2&&result.length<=12)plateReads.push(result)
-  if(plateReads.length>1&&plateReads[0]===plateReads[1])break
+ const plateReads=[],nameReads=[]
+ for(const size of [5,7,3]){
+  const name=cleanName(await read(cut(left,width,size)))
+  const plate=(await read(cut(x,w,size))).trim().replace(/\s+/g,' ').toUpperCase()
+  if(name)nameReads.push(name)
+  if(/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(plate)&&plate.length>=2&&plate.length<=12)plateReads.push(plate)
  }
- const matched=plateReads.find(v=>plateReads.filter(r=>r===v).length>=2)
  const data=readReceipt(page.text)
- data.plate=matched||''
- const left=Math.round(x-190*unit),width=Math.round(188*unit)
- if(left>=0)data.customer=await read(cut(left,width,5))
- const header=row.text.trim()
- if(!data.customer&&token)data.customer=header.slice(0,header.lastIndexOf(token.text)).trim()
+ data.plate=consensus(plateReads)
+ data.customer=consensus(nameReads)
+ if(!data.customer){
+  const retry=[]
+  for(const size of [8,9,10])retry.push(cleanName(await read(cut(left,width,size,1))))
+  data.customer=consensus(retry)
+  nameReads.push(...retry.filter(Boolean))
+ }
+ if(!data.plate){
+  const retry=[]
+  for(const size of [6,8,10]){
+   const v=(await read(cut(x,w,size,1))).toUpperCase().replace(/\s+/g,' ')
+   if(/^[A-Z0-9]+(?:[ -][A-Z0-9]+){0,2}$/.test(v)&&v.length>=2&&v.length<=12)retry.push(v)
+  }
+  data.plate=consensus(retry)
+  plateReads.push(...retry)
+ }
  const mods=[]
  for(const l of rows.slice(rows.indexOf(row)+1)){
   const line=fixCurrency(l.text).replace(/^[^a-z0-9]+/i,'').trim()
@@ -521,8 +553,7 @@ async function readColumns(page){
  $('raw').value=['Customer: '+data.customer,'Plat: '+data.plate,data.items,'Total: '+data.price].join('\n')
  $('details').hidden=false
  display(data)
- $('plateNote').textContent=matched?'Plat dibaca dari kolom tengah. Cocokkan dengan gambar di bawah.':'Bacaan berbeda. Periksa gambar plat di bawah dan isi manual.'
- $('plateNote').classList.toggle('warn',!matched)
+ identityNotes(data,nameReads,plateReads)
  return true
 }
 const $=id=>root.getElementById(id),c=$('pic'),ctx=c.getContext('2d'),fmt=n=>n.toLocaleString('id-ID'),num=s=>Number(s.replace(/\D/g,'')),put=t=>$('status').textContent=t
@@ -557,7 +588,7 @@ function fixCurrency(s){
  return s.replace(/(\$\s*(?:NR\s*)?|\b(?:NR|RP\.?|IDR)\s+)([0-9oO][0-9oO.,]*)(?![A-Za-z0-9])/gi,(_,prefix,value)=>prefix+value.replace(/o/gi,'0'))
 }
 function readReceipt(t){
- t=fixCurrency(t)
+ t=t.split('\n').map(line=>/^(?:customer|nama customer|pelanggan|pemilik|plate|plat|nopol)\b/i.test(line.trim())?line:fixCurrency(line)).join('\n')
  const data={mechanic:'',rank:'',customer:'',plate:'',kind:'',items:'',price:''},items=[]
  const lines=t.replace(/：/g,':').split(/\n|\s+\|\s+(?=[a-z ]+[:=])/i).map(s=>s.replace(/^[^a-z0-9$]+/i,'').replace(/\s+/g,' ').trim()).filter(Boolean)
  for(let i=0;i<lines.length;i++){
@@ -633,15 +664,16 @@ function plateDecision(scans){
  return {value:agreed?all[0]:'',all}
 }
 function showReadings(scans,manual=false){
+ const names=scans.map(t=>cleanName(readReceipt(t).customer))
  const data=scans.map(readReceipt).reduce((a,b)=>{for(const k in a)if(!a[k])a[k]=b[k];return a})
  const {value,all}=plateDecision(scans)
  data.plate=manual&&all.length===1?all[0]:value
+ data.customer=manual?names[0]:consensus(names)
+ if(!manual&&/plat\s+terpasang/i.test(scans.join(' '))){data.customer='';data.plate=''}
  display(data)
- const note=$('plateNote')
- note.textContent=data.plate?(manual?'Plat dari teks yang diedit.':'Dua bacaan sama. Cocokkan dengan resi.'):(all.length?'Cek plat di resi. Hasil OCR: '+all.join(' / ')+'. Isi plat secara manual.':'Label plat belum terbaca. Isi sesuai resi.')
- note.classList.toggle('warn',!data.plate)
+ identityNotes(data,names,all)
 }
-$('plate').oninput=()=>{$('plateNote').textContent='Plat diedit manual.';$('plateNote').classList.remove('warn')}
+for(const k of ['plate','customer'])$(k).oninput=()=>{$(k+'Note').textContent='Diedit manual.';$(k+'Note').classList.remove('warn')}
 $('apply').onclick=()=>showReadings($('raw').value.split('--- Scan 2 ---'),true)
 function platePreview(page){
  const lines=(page.blocks||[]).flatMap(b=>b.paragraphs||[]).flatMap(p=>p.lines||[])
@@ -692,7 +724,7 @@ function removePictures(index=0,all=false){
  $('photoAlert').textContent=''
  paintGallery()
  if(index!==0)return
- original=null;$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
+ original=null;$('customerNote').textContent='';$('plateView').hidden=true;$('details').hidden=true;$('raw').value=''
  display(readReceipt(''))
  if(photos.length)scan(photos[0].file)
  else{draw();$('plateNote').textContent='';put('Masukkan resi baru untuk dipindai.')}
@@ -722,7 +754,7 @@ async function scan(file){
  ++request
  original=null;sentText=null
  busy=true
- $('plate').value='';$('plateView').hidden=true;$('plateNote').textContent='Membaca plat…'
+ $('customer').value='';$('customerNote').textContent='Membaca nama…';$('plate').value='';$('plateView').hidden=true;$('plateNote').textContent='Membaca plat…'
  $('stage').classList.add('busy')
  for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=true
  $('details').hidden=true;put('Membaca gambar…')
@@ -743,7 +775,7 @@ async function scan(file){
  }catch{worker=null}
  $('raw').value=scans.join('\n--- Scan 2 ---\n');$('details').hidden=false
  showReadings(scans)
- }catch{worker=null;$('plateNote').textContent='Plat belum terbaca.';display(readReceipt(''));put('Gagal memindai. Cek koneksi dan gambar, lalu coba lagi atau isi manual.')}finally{busy=false;$('stage').classList.remove('busy');for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=false
+ }catch{worker=null;$('customerNote').textContent='Nama belum terbaca.';$('plateNote').textContent='Plat belum terbaca.';display(readReceipt(''));put('Gagal memindai. Cek koneksi dan gambar, lalu coba lagi atau isi manual.')}finally{busy=false;$('stage').classList.remove('busy');for(let e of root.querySelectorAll('main button:not(#upload):not(#paste),section input:not(#file),section select,section textarea'))e.disabled=false
  paintGallery()
  if(!file&&photos.length)void scan(photos[0].file)
  }
@@ -791,9 +823,10 @@ const sendButton=$('sendRecap'),notice=$('sendNotice')
 function prepareSend(){
  const text=$('report').textContent
  const done=sentText===text
- sendButton.disabled=!original||done||sending||text.length>3950
+ const missing=!$('customer').value.trim()||!$('plate').value.trim()
+ sendButton.disabled=missing||!original||done||sending||text.length>3950
  sendButton.textContent=done?'✓ Sudah dikirim':'💬 Kirim Discord'
- notice.textContent=done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan '+photos.length+' gambar akan dikirim bersama ke Discord.'
+ notice.textContent=missing?'Lengkapi nama customer dan plat kendaraan sesuai resi sebelum mengirim.':done?'Laporan ini sudah dikirim.':!original?'Masukkan screenshot resi asli untuk mengirim.':text.length>3950?'Laporan terlalu panjang. Pendekkan detail modifikasi.':'Laporan dan '+photos.length+' gambar akan dikirim bersama ke Discord.'
  $('proof').replaceChildren(...photos.map(({url},i)=>{const img=new Image();img.src=url;img.alt='Gambar '+(i+1);return img}))
 }
 $('modal').addEventListener('cancel',e=>{if(sending)e.preventDefault()})
